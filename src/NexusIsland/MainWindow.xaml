@@ -132,6 +132,7 @@
                     <Button Content="Уведомл." Tag="NotificationsCard" Click="PageNav_Click" Style="{StaticResource IconButton}" Width="68" Height="24" FontSize="11" Margin="4,0,0,0" />
                     <Button Content="Настройки" Tag="SettingsCard" Click="PageNav_Click" Style="{StaticResource IconButton}" Width="80" Height="24" FontSize="11" Margin="4,0,0,0" />
                     <Button Content="Обновления" Tag="UpdatesCard" Click="PageNav_Click" Style="{StaticResource IconButton}" Width="86" Height="24" FontSize="11" Margin="4,0,0,0" />
+                    <Button Content="Фокус" Tag="FocusCard" Click="PageNav_Click" Style="{StaticResource IconButton}" Width="56" Height="24" FontSize="11" Margin="4,0,0,0" />
                 </WrapPanel>
 
                 <Grid Grid.Row="2" Margin="12,2,12,10">
@@ -519,6 +520,29 @@
                                 <StackPanel x:Name="IsolatedModulesList" />
                                 <TextBlock x:Name="IsolatedModulesEmpty" Style="{StaticResource Text.Caption}"
                                            Text="Нет модулей в %APPDATA%\NexusIsland\modules" TextWrapping="Wrap" />
+                            </StackPanel>
+                        </Border>
+
+                        <!-- Focus (WRK-1): Pomodoro timer; logic in Nexus.Core.PomodoroTimer -->
+                        <Border x:Name="FocusCard" Style="{StaticResource SectionCard}" Visibility="Collapsed">
+                            <StackPanel>
+                                <TextBlock Text="Фокус · Помодоро" Style="{StaticResource Text.Caption}"
+                                           FontWeight="SemiBold" Margin="0,0,0,8" />
+                                <TextBlock x:Name="PomoPhase" Style="{StaticResource Text.Secondary}" Text="Работа" />
+                                <TextBlock x:Name="PomoTime" FontFamily="{StaticResource NexusFont}" FontSize="44"
+                                           Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,2,0,2" Text="25:00" />
+                                <ProgressBar x:Name="PomoProgress" Height="6" Minimum="0" Maximum="100" Value="0"
+                                             Margin="0,2,0,10" Foreground="{DynamicResource AccentBrush}" />
+                                <TextBlock x:Name="PomoStatus" Style="{StaticResource Text.Caption}" Margin="0,0,0,10"
+                                           Text="Сессии: 0 · 25 мин работа / 5 мин перерыв" />
+                                <StackPanel Orientation="Horizontal">
+                                    <Button x:Name="PomoStartButton" Content="Старт" Click="PomoStartPause_Click"
+                                            Style="{StaticResource IconButton}" Width="92" Height="30" />
+                                    <Button Content="Пропустить" Click="PomoSkip_Click" Style="{StaticResource IconButton}"
+                                            Width="96" Height="30" Margin="8,0,0,0" />
+                                    <Button Content="Сброс" Click="PomoReset_Click" Style="{StaticResource IconButton}"
+                                            Width="76" Height="30" Margin="8,0,0,0" />
+                                </StackPanel>
                             </StackPanel>
                         </Border>
                 </Grid>

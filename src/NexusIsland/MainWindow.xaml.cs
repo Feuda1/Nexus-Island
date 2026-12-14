@@ -80,6 +80,9 @@ public partial class MainWindow : Window
     private readonly DispatcherTimer _collapseTimer = new() { Interval = TimeSpan.FromMilliseconds(550) };
     private readonly DispatcherTimer _notificationTimer = new() { Interval = TimeSpan.FromSeconds(4.5) };
     private readonly DispatcherTimer _fullscreenTimer = new() { Interval = TimeSpan.FromSeconds(2) };
+    private readonly DispatcherTimer _pomoTimer = new() { Interval = TimeSpan.FromMilliseconds(250) };
+    private readonly PomodoroTimer _pomodoro = new();
+    private DateTimeOffset _pomoLastTick = DateTimeOffset.Now;
 
     /// <summary>Raised so the tray menu checkboxes can mirror island state.</summary>
     public event Action<bool, bool>? TrayMenuStateChanged;
@@ -108,6 +111,8 @@ public partial class MainWindow : Window
         Loaded += OnLoaded;
 
         _clockTimer.Tick += OnClockTick;
+        _pomoTimer.Tick += OnPomoTick;
+        _pomodoro.PhaseCompleted += NotifyPomoPhaseCompleted;
         _clipboardTimer.Tick += OnClipboardTick;
         _clipboardTimer.Interval = TimeSpan.FromMilliseconds(900);
         _imageClipboardTimer.Tick += OnImageClipboardTick;
@@ -162,6 +167,7 @@ public partial class MainWindow : Window
 
         _notificationsModule.Items.AddRange(Db.LoadNotifications());
         InitAiConversation();
+        RefreshPomoUi();
         PushNotification("Nexus Island", "Остров активен. Ctrl+Alt+Space — панель, Ctrl+Alt+N — скрыть/показать.", NotificationPriority.Low, persist: false);
 
         _isolatedHost.ModuleReady += record => Dispatcher.InvokeAsync(() =>
@@ -191,6 +197,7 @@ public partial class MainWindow : Window
         _clipboardTimer.Stop();
         _imageClipboardTimer.Stop();
         _fullscreenTimer.Stop();
+        _pomoTimer.Stop();
         _collapseTimer.Stop();
         _notificationTimer.Stop();
 
@@ -463,7 +470,7 @@ public partial class MainWindow : Window
     private static readonly string[] PageNames =
     {
         "PageHome", "DevCard", "AiCard", "LauncherCard",
-        "ClipboardCard", "NotificationsCard", "SettingsCard", "UpdatesCard",
+        "ClipboardCard", "NotificationsCard", "SettingsCard", "UpdatesCard", "FocusCard",
     };
 
     private string _currentPage = "PageHome";
@@ -506,6 +513,80 @@ public partial class MainWindow : Window
             viewer.ScrollToVerticalOffset(viewer.VerticalOffset - e.Delta / 120.0 * 24);
             e.Handled = true;
         }
+    }
+
+    // ---------------------------------------------------------------- focus timer (WRK-1)
+
+    private void PomoStartPause_Click(object sender, RoutedEventArgs e)
+    {
+        if (_pomodoro.IsRunning)
+        {
+            _pomodoro.Pause();
+            _pomoTimer.Stop();
+        }
+        else
+        {
+            _pomodoro.Start();
+            _pomoLastTick = DateTimeOffset.Now;
+            _pomoTimer.Start();
+        }
+
+        RefreshPomoUi();
+    }
+
+    private void PomoSkip_Click(object sender, RoutedEventArgs e)
+    {
+        _pomodoro.Skip();
+        RefreshPomoUi();
+    }
+
+    private void PomoReset_Click(object sender, RoutedEventArgs e)
+    {
+        _pomodoro.Reset();
+        _pomoTimer.Stop();
+        RefreshPomoUi();
+    }
+
+    private void OnPomoTick(object? sender, EventArgs e)
+    {
+        DateTimeOffset now = DateTimeOffset.Now;
+        TimeSpan elapsed = now - _pomoLastTick;
+        _pomoLastTick = now;
+        if (elapsed < TimeSpan.Zero)
+        {
+            elapsed = TimeSpan.Zero; // wall clock stepped backwards (NTP/manual): no-op tick, Tick would throw
+        }
+
+        if (elapsed > TimeSpan.FromMinutes(1))
+        {
+            elapsed = TimeSpan.FromMinutes(1); // suspend/resume guard: no giant jumps
+        }
+
+        _pomodoro.Tick(elapsed); // PhaseCompleted -> NotifyPomoPhaseCompleted (subscribed in ctor)
+        RefreshPomoUi();
+    }
+
+    private void NotifyPomoPhaseCompleted(PomodoroPhase finished)
+    {
+        string text = finished == PomodoroPhase.Work
+            ? "Рабочая сессия завершена — перерыв."
+            : "Перерыв окончен — за работу.";
+        PushNotification("Фокус · Помодоро", text, NotificationPriority.Normal);
+    }
+
+    private void RefreshPomoUi()
+    {
+        PomoPhase.Text = _pomodoro.Phase switch
+        {
+            PomodoroPhase.Work => "Работа",
+            PomodoroPhase.ShortBreak => "Перерыв",
+            _ => "Длинный перерыв",
+        };
+        TimeSpan remaining = _pomodoro.Remaining;
+        PomoTime.Text = $"{(int)remaining.TotalMinutes}:{remaining.Seconds:00}";
+        PomoProgress.Value = _pomodoro.PhaseProgress * 100;
+        PomoStatus.Text = $"Сессии: {_pomodoro.CompletedWorkSessions} · 25 мин работа / 5 мин перерыв";
+        PomoStartButton.Content = _pomodoro.IsRunning ? "Пауза" : "Старт";
     }
 
     // ---------------------------------------------------------------- timers
