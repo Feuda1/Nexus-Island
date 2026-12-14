@@ -10,6 +10,7 @@ internal static class AppPaths
     public static string Root => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "NexusIsland");
 
+    public static string SecretsDir => Path.Combine(Root, "secrets");
     public static string SettingsFile => Path.Combine(Root, "settings.json");
     public static string ClipboardFile => Path.Combine(Root, "clipboard.json");
     public static string LogFile => Path.Combine(Root, "logs", "nexus.log");

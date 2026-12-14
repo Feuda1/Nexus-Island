@@ -243,6 +243,68 @@
                             </StackPanel>
                         </Border>
 
+                        <!-- AI assistant (AI-1): explicit user prompt only; key in DPAPI -->
+                        <Border Style="{StaticResource SectionCard}" Margin="0,0,0,10">
+                            <StackPanel>
+                                <TextBlock Text="AI-ассистент" Style="{StaticResource Text.Caption}"
+                                           FontWeight="SemiBold" Margin="0,0,0,8" />
+                                <TextBlock Text="Эндпоинт (локальный FCC)" Style="{StaticResource Text.Secondary}" Margin="0,0,0,4" />
+                                <Border Background="{DynamicResource CardBgBrush}" BorderBrush="{DynamicResource CardBorderBrush}"
+                                        BorderThickness="1" CornerRadius="8" Padding="8,4" Margin="0,0,0,6">
+                                    <TextBox x:Name="AiBaseUrlBox" Background="Transparent" BorderThickness="0"
+                                             Foreground="{DynamicResource TextPrimaryBrush}" CaretBrush="{DynamicResource AccentBrush}"
+                                             FontFamily="{StaticResource NexusFont}" FontSize="13"
+                                             PreviewMouseDown="AiInput_PreviewMouseDown" LostFocus="AiEndpoint_LostFocus" />
+                                </Border>
+                                <Grid Margin="0,0,0,4">
+                                    <TextBlock Text="Модель" Style="{StaticResource Text.Secondary}" VerticalAlignment="Center" />
+                                    <Button x:Name="AiModelsButton" Content="Модели FCC" Click="AiFetchModels_Click"
+                                            Style="{StaticResource IconButton}" Width="104" Height="24"
+                                            HorizontalAlignment="Right" VerticalAlignment="Center"
+                                            ToolTip="Запросить список моделей GET /models у текущего эндпоинта" />
+                                </Grid>
+                                <Border Background="{DynamicResource CardBgBrush}" BorderBrush="{DynamicResource CardBorderBrush}"
+                                        BorderThickness="1" CornerRadius="8" Padding="8,4" Margin="0,0,0,4">
+                                    <TextBox x:Name="AiModelBox" Background="Transparent" BorderThickness="0"
+                                             Foreground="{DynamicResource TextPrimaryBrush}" CaretBrush="{DynamicResource AccentBrush}"
+                                             FontFamily="{StaticResource NexusFont}" FontSize="13"
+                                             PreviewMouseDown="AiInput_PreviewMouseDown" LostFocus="AiEndpoint_LostFocus" />
+                                </Border>
+                                <TextBlock x:Name="AiModelsStatus" Style="{StaticResource Text.Caption}" Margin="0,0,0,8"
+                                           TextWrapping="Wrap" Text="По умолчанию claude-fable-5-2 — автопереключение провайдеров FCC" />
+                                <Grid Margin="0,0,0,6">
+                                    <TextBlock Text="API-ключ (DPAPI, необязательно)" Style="{StaticResource Text.Secondary}" VerticalAlignment="Center"
+                                               ToolTip="Локальному FCC ключ не нужен; заполняйте только для внешних эндпоинтов" />
+                                    <TextBlock x:Name="AiKeyStatus" Style="{StaticResource Text.Caption}" HorizontalAlignment="Right"
+                                               VerticalAlignment="Center" Text="не задан" />
+                                </Grid>
+                                <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
+                                    <Border Background="{DynamicResource CardBgBrush}" BorderBrush="{DynamicResource CardBorderBrush}"
+                                            BorderThickness="1" CornerRadius="8" Padding="8,4" Width="250">
+                                        <PasswordBox x:Name="AiKeyBox" Background="Transparent" BorderThickness="0"
+                                                     Foreground="{DynamicResource TextPrimaryBrush}" CaretBrush="{DynamicResource AccentBrush}"
+                                                     FontFamily="{StaticResource NexusFont}" FontSize="13"
+                                                     PreviewMouseDown="AiInput_PreviewMouseDown" />
+                                    </Border>
+                                    <Button Content="Сохранить" Click="AiSaveKey_Click" Style="{StaticResource IconButton}"
+                                            Width="92" Height="28" Margin="8,0,0,0" />
+                                </StackPanel>
+                                <Border Background="{DynamicResource CardBgBrush}" BorderBrush="{DynamicResource CardBorderBrush}"
+                                        BorderThickness="1" CornerRadius="8" Padding="8,6" Margin="0,0,0,8">
+                                    <TextBox x:Name="AiPromptBox" Background="Transparent" BorderThickness="0"
+                                             Foreground="{DynamicResource TextPrimaryBrush}" CaretBrush="{DynamicResource AccentBrush}"
+                                             FontFamily="{StaticResource NexusFont}" FontSize="13"
+                                             TextWrapping="Wrap" AcceptsReturn="True" MinHeight="52"
+                                             PreviewMouseDown="AiInput_PreviewMouseDown"
+                                             ToolTip="Только ваш текст — буфер обмена никуда не отправляется" />
+                                </Border>
+                                <Button x:Name="AiAskButton" Content="Спросить" Click="AiAsk_Click" Style="{StaticResource IconButton}"
+                                        Width="110" Height="28" HorizontalAlignment="Left" />
+                                <TextBlock x:Name="AiAnswer" Style="{StaticResource Text.Body}" Margin="0,8,0,0"
+                                           TextWrapping="Wrap" Text="" />
+                            </StackPanel>
+                        </Border>
+
                         <!-- Launcher -->
                         <Border Style="{StaticResource SectionCard}" Margin="0,0,0,10">
                             <StackPanel>

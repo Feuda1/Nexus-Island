@@ -37,6 +37,15 @@ public sealed class IslandSettings
     /// <summary>Ids of isolated modules (MOD-2) the user disabled in settings; not auto-started.</summary>
     public List<string> DisabledIsolatedModules { get; set; } = new();
 
+    /// <summary>
+    /// AI endpoint root (AI-1). Secret-free by design: the API key lives in DPAPI
+    /// storage (Platform SecretStore), never in settings.json.
+    /// </summary>
+    public string AiBaseUrl { get; set; } = AiChatConfig.DefaultBaseUrl;
+
+    /// <summary>AI model id (AI-1).</summary>
+    public string AiModel { get; set; } = AiChatConfig.DefaultModel;
+
     /// <summary>Returns a copy with every value forced into its valid range.</summary>
     public IslandSettings Sanitized()
     {
@@ -58,6 +67,21 @@ public sealed class IslandSettings
             CpuWarningThreshold = Math.Clamp(CpuWarningThreshold, 0, 100),
             PinnedAppIds = PinnedAppIds?.Where(p => !string.IsNullOrWhiteSpace(p)).Distinct().ToList() ?? new(),
             DisabledIsolatedModules = DisabledIsolatedModules?.Where(p => !string.IsNullOrWhiteSpace(p)).Distinct().ToList() ?? new(),
+            AiBaseUrl = SanitizedAiBaseUrl(),
+            AiModel = string.IsNullOrWhiteSpace(AiModel) ? AiChatConfig.DefaultModel : AiModel.Trim(),
         };
+    }
+
+    /// <summary>Invalid/blank AI base URL falls back to the default instead of failing settings load.</summary>
+    private string SanitizedAiBaseUrl()
+    {
+        try
+        {
+            return new AiChatConfig(AiBaseUrl ?? string.Empty, "model").BaseUrl;
+        }
+        catch (ArgumentException)
+        {
+            return AiChatConfig.DefaultBaseUrl;
+        }
     }
 }

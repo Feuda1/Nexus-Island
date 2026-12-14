@@ -62,6 +62,18 @@ public sealed record AiChatConfig
         return uri.AbsoluteUri.TrimEnd('/');
     }
 
+    /// <summary>
+    /// Default endpoint root: the local Free Claude Code (FCC) server, which
+    /// exposes an OpenAI-compatible API on this machine and needs no API key.
+    /// </summary>
+    public const string DefaultBaseUrl = "http://127.0.0.1:8082/v1";
+
+    /// <summary>
+    /// Default model id on the local FCC server: its auto-switching entry point
+    /// (providers are picked transparently behind this id; see GET /v1/models there).
+    /// </summary>
+    public const string DefaultModel = "claude-fable-5-2";
+
     private static string ValidateModel(string model)
     {
         if (string.IsNullOrWhiteSpace(model))
@@ -225,24 +237,35 @@ public sealed class AiChatClient : IDisposable
         };
 
         string? key = NormalizeApiKey(apiKey);
-        if (key is not null)
-        {
-            try
-            {
-                request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", key);
-            }
-            catch (FormatException)
-            {
-                // Never attach the parser exception: on some runtimes its message
-                // embeds the offending header value, which would leak the key.
-                throw new ArgumentException("API key is not valid for an Authorization header.", nameof(apiKey));
-            }
-        }
+        ApplyAuthorization(request, key);
 
-        HttpResponseMessage response;
+        using HttpResponseMessage response = await SendMappedAsync(request, cancellationToken).ConfigureAwait(false);
+        string body = await ReadBodyCappedAsync(response, cancellationToken).ConfigureAwait(false);
+        EnsureSuccess(response, body, key);
+        return ParseSuccess(body);
+    }
+
+    /// <summary>
+    /// Lists model ids from GET {BaseUrl}/models (e.g. the local FCC server
+    /// advertises its Claude/groq models there). No key needed for local servers.
+    /// </summary>
+    public async Task<IReadOnlyList<string>> ListModelIdsAsync(string? apiKey, CancellationToken cancellationToken = default)
+    {
+        string? key = NormalizeApiKey(apiKey);
+        using var request = new HttpRequestMessage(HttpMethod.Get, $"{_config.BaseUrl}/models");
+        ApplyAuthorization(request, key);
+
+        using HttpResponseMessage response = await SendMappedAsync(request, cancellationToken).ConfigureAwait(false);
+        string body = await ReadBodyCappedAsync(response, cancellationToken).ConfigureAwait(false);
+        EnsureSuccess(response, body, key);
+        return ParseModelIds(body);
+    }
+
+    private async Task<HttpResponseMessage> SendMappedAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+    {
         try
         {
-            response = await _httpClient.SendAsync(request, cancellationToken).ConfigureAwait(false);
+            return await _httpClient.SendAsync(request, cancellationToken).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -259,23 +282,82 @@ public sealed class AiChatClient : IDisposable
         {
             throw new AiChatException("AI chat request failed.", innerException: ex);
         }
+    }
 
-        using (response)
+    private static void ApplyAuthorization(HttpRequestMessage request, string? key)
+    {
+        if (key is null)
         {
-            string body = await ReadBodyCappedAsync(response, cancellationToken).ConfigureAwait(false);
+            return;
+        }
 
-            if (!response.IsSuccessStatusCode)
-            {
-                string excerpt = SanitizeExcerpt(body, key);
-                string message = excerpt.Length == 0
-                    ? $"AI chat request failed with HTTP {(int)response.StatusCode} ({response.StatusCode})."
-                    : $"AI chat request failed with HTTP {(int)response.StatusCode} ({response.StatusCode}): {excerpt}";
-                throw new AiChatException(message, (int)response.StatusCode);
-            }
-
-            return ParseSuccess(body);
+        try
+        {
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", key);
+        }
+        catch (FormatException)
+        {
+            // Never attach the parser exception: on some runtimes its message
+            // embeds the offending header value, which would leak the key.
+            throw new ArgumentException("API key is not valid for an Authorization header.", "apiKey");
         }
     }
+
+    private static void EnsureSuccess(HttpResponseMessage response, string body, string? key)
+    {
+        if (response.IsSuccessStatusCode)
+        {
+            return;
+        }
+
+        string excerpt = SanitizeExcerpt(body, key);
+        string message = excerpt.Length == 0
+            ? $"AI chat request failed with HTTP {(int)response.StatusCode} ({response.StatusCode})."
+            : $"AI chat request failed with HTTP {(int)response.StatusCode} ({response.StatusCode}): {excerpt}";
+        throw new AiChatException(message, (int)response.StatusCode);
+    }
+
+    private static IReadOnlyList<string> ParseModelIds(string body)
+    {
+        JsonDocument document;
+        try
+        {
+            document = JsonDocument.Parse(body);
+        }
+        catch (JsonException ex)
+        {
+            throw new AiChatException("AI models response was not valid JSON.", innerException: ex);
+        }
+
+        using (document)
+        {
+            JsonElement root = document.RootElement;
+            if (root.ValueKind != JsonValueKind.Object
+                || !root.TryGetProperty("data", out JsonElement data)
+                || data.ValueKind != JsonValueKind.Array)
+            {
+                throw new AiChatException("AI models response had an unexpected shape.");
+            }
+
+            var ids = new List<string>();
+            foreach (JsonElement item in data.EnumerateArray())
+            {
+                string? id = GetStringProperty(item, "id");
+                if (!string.IsNullOrWhiteSpace(id))
+                {
+                    ids.Add(id);
+                }
+            }
+
+            return ids;
+        }
+    }
+
+    /// <summary>
+    /// Validates/trims a key for Authorization use (used before saving a key so
+    /// problems surface immediately). Error messages never include the key itself.
+    /// </summary>
+    public static string? ValidateApiKey(string? apiKey) => NormalizeApiKey(apiKey);
 
     /// <summary>
     /// Trims the key and rejects characters that are invalid in a Bearer token68

@@ -51,6 +51,7 @@ public partial class MainWindow : Window
     private readonly ModuleRegistry _registry = new();
     private readonly IsolatedModuleHost _isolatedHost = new();
     private readonly DevProjectService _devService = new();
+    private readonly SecretStore _secretStore = new();
 
     private IslandState _state = IslandState.Idle;
     private IReadOnlyList<string> _failedHotkeys = Array.Empty<string>();
@@ -432,6 +433,13 @@ public partial class MainWindow : Window
     }
 
     private void SearchBox_MouseDown(object sender, MouseButtonEventArgs e)
+    {
+        SetKeyboardInteractive(true);
+    }
+
+    // Same activation as the search box: the island is NOACTIVATE until a text
+    // input is clicked, otherwise keystrokes would never reach the AI fields.
+    private void AiInput_PreviewMouseDown(object sender, MouseButtonEventArgs e)
     {
         SetKeyboardInteractive(true);
     }
@@ -850,6 +858,234 @@ public partial class MainWindow : Window
         return trimmed.Length <= 220 ? trimmed : "…" + trimmed[^219..];
     }
 
+    // ---------------------------------------------------------------- AI assistant (AI-1)
+    // Explicit user prompt only. The key is loaded from DPAPI storage per request
+    // and never copied into settings or logs; clipboard content is never sent.
+
+    private const string AiKeyName = "ai-api-key";
+
+    private void RefreshAiKeyStatus()
+    {
+        try
+        {
+            // Load-based, not existence-based: a corrupt/copied blob must not
+            // report "saved" while requests silently go out without a key.
+            string? loaded = _secretStore.TryLoad(AiKeyName);
+            AiKeyStatus.Text = loaded is not null
+                ? "ключ сохранён (DPAPI)"
+                : _secretStore.Exists(AiKeyName) ? "повреждён" : "не задан";
+        }
+        catch (Exception ex)
+        {
+            FileLogger.Write($"ai key status failed: {ex.Message}");
+            AiKeyStatus.Text = "не задан";
+        }
+    }
+
+    private void AiEndpoint_LostFocus(object sender, RoutedEventArgs e)
+    {
+        if (_loadingSettings)
+        {
+            return;
+        }
+
+        PersistAiEndpointFromUi();
+    }
+
+    private void PersistAiEndpointFromUi()
+    {
+        _settings.AiBaseUrl = AiBaseUrlBox.Text ?? string.Empty;
+        _settings.AiModel = AiModelBox.Text ?? string.Empty;
+        SaveSettings();
+        // Reflect sanitized values back (an invalid base URL falls back to the default).
+        AiBaseUrlBox.Text = _settings.AiBaseUrl;
+        AiModelBox.Text = _settings.AiModel;
+    }
+
+    private void AiSaveKey_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            string key = AiKeyBox.Password?.Trim() ?? string.Empty;
+            if (key.Length == 0)
+            {
+                AiAnswer.Text = "Вставьте ключ, затем нажмите «Сохранить».";
+                return;
+            }
+
+            // Validate with the same rules the client applies per request, so an
+            // unusable key fails now (with a key-free message), not at Ask time.
+            string? validatedKey = AiChatClient.ValidateApiKey(key);
+            if (string.IsNullOrEmpty(validatedKey))
+            {
+                AiAnswer.Text = "Вставьте ключ, затем нажмите «Сохранить».";
+                return;
+            }
+
+            _secretStore.Save(AiKeyName, validatedKey);
+            AiKeyBox.Clear();
+            RefreshAiKeyStatus();
+            AiAnswer.Text = "Ключ сохранён в зашифрованном виде (DPAPI, текущий пользователь).";
+        }
+        catch (ArgumentException ex)
+        {
+            AiAnswer.Text = ex.Message;
+        }
+        catch (Exception ex)
+        {
+            FileLogger.Write($"ai key save failed: {ex.Message}");
+            AiAnswer.Text = "Не удалось сохранить ключ.";
+        }
+    }
+
+    private async void AiFetchModels_Click(object sender, RoutedEventArgs e)
+    {
+        await RefreshAiModelsAsync(auto: false);
+    }
+
+    /// <summary>
+    /// Asks the configured endpoint for its model list (GET /models). On the local
+    /// FCC server this returns the advertised ids; claude-fable-5-2 is FCC's
+    /// auto-switching entry point, so it becomes the selection when the current
+    /// model is not offered by the endpoint.
+    /// </summary>
+    private async Task RefreshAiModelsAsync(bool auto)
+    {
+        if (!auto)
+        {
+            PersistAiEndpointFromUi();
+        }
+
+        AiChatConfig config;
+        try
+        {
+            config = new AiChatConfig(_settings.AiBaseUrl, _settings.AiModel);
+        }
+        catch (ArgumentException ex)
+        {
+            AiModelsStatus.Text = "Некорректный эндпоинт";
+            if (!auto)
+            {
+                AiAnswer.Text = $"Некорректная конфигурация AI: {ex.Message}";
+            }
+
+            return;
+        }
+
+        string? apiKey = _secretStore.TryLoad(AiKeyName);
+        AiModelsButton.IsEnabled = false;
+        AiModelsStatus.Text = "Запрашиваю модели…";
+        try
+        {
+            using var client = new AiChatClient(config);
+            IReadOnlyList<string> ids = await client.ListModelIdsAsync(apiKey);
+            AiModelsStatus.Text = ids.Count == 0
+                ? "Эндпоинт не вернул модели"
+                : $"Модели эндпоинта: {ids.Count} (по умолчанию {AiChatConfig.DefaultModel})";
+
+            bool switched = false;
+            if (ids.Count > 0
+                && !ids.Contains(_settings.AiModel, StringComparer.Ordinal)
+                && ids.Contains(AiChatConfig.DefaultModel, StringComparer.Ordinal))
+            {
+                _settings.AiModel = AiChatConfig.DefaultModel;
+                SaveSettings();
+                AiModelBox.Text = _settings.AiModel;
+                switched = true;
+            }
+
+            if (!auto && ids.Count > 0)
+            {
+                AiAnswer.Text = "Доступные модели: " + string.Join(", ", ids.Take(16))
+                    + (ids.Count > 16 ? " …" : string.Empty)
+                    + (switched ? $"\nВыбрана {AiChatConfig.DefaultModel} (автопереключение провайдеров FCC)." : string.Empty);
+            }
+        }
+        catch (AiChatException ex)
+        {
+            AiModelsStatus.Text = auto ? "FCC недоступен — укажите эндпоинт вручную" : ex.Message;
+            if (!auto)
+            {
+                AiAnswer.Text = ex.Message;
+            }
+        }
+        catch (ArgumentException ex)
+        {
+            AiModelsStatus.Text = ex.Message;
+            if (!auto)
+            {
+                AiAnswer.Text = ex.Message;
+            }
+        }
+        catch (Exception ex)
+        {
+            FileLogger.Write($"ai models fetch failed: {ex.Message}");
+            AiModelsStatus.Text = "Не удалось получить модели";
+        }
+        finally
+        {
+            AiModelsButton.IsEnabled = true;
+        }
+    }
+
+    private async void AiAsk_Click(object sender, RoutedEventArgs e)
+    {
+        string prompt = AiPromptBox.Text?.Trim() ?? string.Empty;
+        if (prompt.Length == 0)
+        {
+            AiAnswer.Text = "Введите вопрос.";
+            return;
+        }
+
+        PersistAiEndpointFromUi();
+
+        AiChatConfig config;
+        try
+        {
+            config = new AiChatConfig(_settings.AiBaseUrl, _settings.AiModel);
+        }
+        catch (ArgumentException ex)
+        {
+            AiAnswer.Text = $"Некорректная конфигурация AI: {ex.Message}";
+            return;
+        }
+
+        string? apiKey = _secretStore.TryLoad(AiKeyName);
+        AiAskButton.IsEnabled = false;
+        AiAnswer.Text = "Запрос…";
+        try
+        {
+            using var client = new AiChatClient(config);
+            AiChatResult result = await client.CompleteAsync(
+                new[]
+                {
+                    AiMessage.System("Ты — помощник в острове Nexus Island. Отвечай кратко и по делу на русском языке."),
+                    AiMessage.User(prompt),
+                },
+                apiKey);
+            AiAnswer.Text = result.Content;
+        }
+        catch (AiChatException ex)
+        {
+            AiAnswer.Text = ex.Message;
+        }
+        catch (ArgumentException ex)
+        {
+            // E.g. a previously stored key with characters invalid for Bearer:
+            // the message is key-free by construction, so show it directly.
+            AiAnswer.Text = ex.Message;
+        }
+        catch (Exception ex)
+        {
+            FileLogger.Write($"ai ask failed: {ex.Message}");
+            AiAnswer.Text = "Ошибка запроса к AI. Подробности в логе.";
+        }
+        finally
+        {
+            AiAskButton.IsEnabled = true;
+        }
+    }
+
     // ---------------------------------------------------------------- launcher
 
     private void RefreshLauncherUi(string query)
@@ -1169,6 +1405,10 @@ public partial class MainWindow : Window
             FullscreenCheckBox.IsChecked = _settings.HideOnFullscreen;
             CpuThresholdSlider.Value = _settings.CpuWarningThreshold;
             CpuThresholdLabel.Text = _settings.CpuWarningThreshold <= 0 ? "выкл" : $"{_settings.CpuWarningThreshold:0}%";
+            AiBaseUrlBox.Text = _settings.AiBaseUrl;
+            AiModelBox.Text = _settings.AiModel;
+            RefreshAiKeyStatus();
+            _ = RefreshAiModelsAsync(auto: true);
             UpdateDndIcon();
             UpdateThemeButtons();
             RefreshMonitorUi();

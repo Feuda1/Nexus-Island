@@ -147,6 +147,55 @@ public class AiClientTests
     }
 
     [Fact]
+    public async Task ListModelIds_ParsesIdsAndSkipsBlankOnes()
+    {
+        const string json = """{"object":"list","data":[{"id":"claude-fable-5-2"},{"id":"claude-haiku-5-5"},{"id":""},{"object":"model"}]}""";
+        var handler = new FakeHandler(new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent(json, Encoding.UTF8, "application/json"),
+        });
+        using var client = CreateClient(handler);
+
+        IReadOnlyList<string> ids = await client.ListModelIdsAsync(apiKey: null);
+
+        Assert.Equal(new[] { "claude-fable-5-2", "claude-haiku-5-5" }, ids);
+        Assert.Equal(HttpMethod.Get, handler.Method);
+        Assert.NotNull(handler.RequestUri);
+        Assert.EndsWith("/models", handler.RequestUri!.ToString());
+        Assert.Null(handler.Authorization);
+    }
+
+    [Fact]
+    public async Task ListModelIds_Http500WithKeyInBody_NeverLeaksKey()
+    {
+        const string key = "sk-secret-12345";
+        var handler = new FakeHandler(new HttpResponseMessage(HttpStatusCode.InternalServerError)
+        {
+            Content = new StringContent($"{{\"error\": \"boom {key}\"}}", Encoding.UTF8, "application/json"),
+        });
+        using var client = CreateClient(handler);
+
+        AiChatException ex = await Assert.ThrowsAsync<AiChatException>(() =>
+            client.ListModelIdsAsync(apiKey: key));
+
+        Assert.Equal(500, ex.StatusCode);
+        Assert.DoesNotContain(key, ex.Message);
+        Assert.Equal("Bearer " + key, handler.Authorization);
+    }
+
+    [Fact]
+    public async Task ListModelIds_MalformedShape_ThrowsAiChatException()
+    {
+        var handler = new FakeHandler(new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent("""{"data":{"id":"x"}}""", Encoding.UTF8, "application/json"),
+        });
+        using var client = CreateClient(handler);
+
+        await Assert.ThrowsAsync<AiChatException>(() => client.ListModelIdsAsync(apiKey: null));
+    }
+
+    [Fact]
     public void Config_BlankModel_Throws()
     {
         Assert.Throws<ArgumentException>(() => new AiChatConfig("https://api.example.com/v1", "  "));
