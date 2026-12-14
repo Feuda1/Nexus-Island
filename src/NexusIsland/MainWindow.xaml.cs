@@ -1,0 +1,1159 @@
+using System.Globalization;
+using System.IO;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Interop;
+using System.Windows.Media;
+using System.Windows.Media.Animation;
+using System.Windows.Media.Imaging;
+using System.Windows.Threading;
+using Nexus.Core;
+using NexusIsland.Modules;
+using NexusIsland.Platform;
+// WPF project also imports WinForms globally (tray icon); pin WPF types explicitly.
+using Button = System.Windows.Controls.Button;
+using KeyEventArgs = System.Windows.Input.KeyEventArgs;
+using MouseEventArgs = System.Windows.Input.MouseEventArgs;
+using WpfPath = System.Windows.Shapes.Path;
+
+namespace NexusIsland;
+
+/// <summary>
+/// The island shell. Owns the floating window, its visual states and animations,
+/// and orchestrates the built-in modules. Platform work lives in Platform/,
+/// feature logic in Modules/, pure logic in Nexus.Core (unit-tested).
+/// </summary>
+public partial class MainWindow : Window
+{
+    private sealed record StateSize(double Width, double Height, double Radius);
+
+    private static readonly Dictionary<IslandState, StateSize> Sizes = new()
+    {
+        [IslandState.Idle] = new(240, 44, 22),
+        [IslandState.Focus] = new(150, 36, 18),
+        [IslandState.Hover] = new(340, 52, 26),
+        [IslandState.Notification] = new(360, 64, 28),
+        [IslandState.Expanded] = new(430, 600, 24),
+        [IslandState.Hidden] = new(240, 44, 22),
+    };
+
+    private readonly SettingsStore _settingsStore = new();
+    private readonly ClipboardStore _clipboardStore = new();
+    private IslandSettings _settings = new();
+
+    private readonly SystemModule _systemModule = new();
+    private readonly MediaModule _mediaModule = new();
+    private readonly ClipboardModule _clipboardModule = new();
+    private readonly LauncherModule _launcherModule = new();
+    private readonly NotificationsModule _notificationsModule = new();
+    private readonly ModuleRegistry _registry = new();
+
+    private IslandState _state = IslandState.Idle;
+    private IslandState _stateBeforeNotification = IslandState.Idle;
+    private bool _hiddenByFullscreen;
+    private bool _loadingSettings;
+    private bool _settingVolume;
+    private bool _ownClipboardSet;
+    private DateTimeOffset _lastCpuAlert = DateTimeOffset.MinValue;
+    private int _lastArtHash;
+
+    private readonly DispatcherTimer _clockTimer = new() { Interval = TimeSpan.FromSeconds(1) };
+    private readonly DispatcherTimer _clipboardTimer = new() { Interval = TimeSpan.FromMilliseconds(900) };
+    private readonly DispatcherTimer _collapseTimer = new() { Interval = TimeSpan.FromMilliseconds(550) };
+    private readonly DispatcherTimer _notificationTimer = new() { Interval = TimeSpan.FromSeconds(4.5) };
+    private readonly DispatcherTimer _fullscreenTimer = new() { Interval = TimeSpan.FromSeconds(2) };
+
+    /// <summary>Raised so the tray menu checkboxes can mirror island state.</summary>
+    public event Action<bool, bool>? TrayMenuStateChanged;
+
+    public MainWindow()
+    {
+        // Load settings BEFORE InitializeComponent and suppress slider/check handlers
+        // while XAML loads: BAML sets slider values (coerced to their minimums), which
+        // would otherwise fire ValueChanged and overwrite the file with init artifacts.
+        _settings = _settingsStore.Load();
+        _loadingSettings = true;
+        InitializeComponent();
+        _loadingSettings = false;
+        _registry.Register(_systemModule);
+        _registry.Register(_mediaModule);
+        _registry.Register(_clipboardModule);
+        _registry.Register(_launcherModule);
+        _registry.Register(_notificationsModule);
+
+        _clipboardModule.History.PruneOlderThan(DateTimeOffset.Now, _settings.ClipboardRetentionDaysCount);
+
+        SourceInitialized += OnSourceInitialized;
+        Loaded += OnLoaded;
+
+        _clockTimer.Tick += OnClockTick;
+        _clipboardTimer.Tick += OnClipboardTick;
+        _clipboardTimer.Interval = TimeSpan.FromMilliseconds(900);
+        _collapseTimer.Tick += (_, _) => { if (_state is IslandState.Hover or IslandState.Expanded) SetState(_settings.FocusMode ? IslandState.Focus : IslandState.Idle); };
+        _notificationTimer.Tick += (_, _) => { if (_state == IslandState.Notification) SetState(_stateBeforeNotification); };
+        _fullscreenTimer.Tick += OnFullscreenTick;
+
+        SystemEventsPowerSubscribe();
+    }
+
+    // ---------------------------------------------------------------- lifecycle
+
+    private void OnSourceInitialized(object? sender, EventArgs e)
+    {
+        var source = PresentationSource.FromVisual(this) as HwndSource;
+        if (source is not null)
+        {
+            source.AddHook(WndProcHook);
+            Win32.RegisterGlobalHotKeys(source.Handle);
+        }
+
+        Win32.ApplyIslandStyle(this);
+    }
+
+    private void OnLoaded(object? sender, RoutedEventArgs e)
+    {
+        ApplyTheme();
+        Reposition(animate: false);
+        LoadSettingsIntoUi();
+        RefreshClipboardUi();
+        RefreshNotificationUi();
+        UpdateClock();
+
+        if (_settings.FocusMode)
+        {
+            SetState(IslandState.Focus, animate: false);
+        }
+
+        _clockTimer.Start();
+        _clipboardTimer.Start();
+        _fullscreenTimer.Start();
+
+        _mediaModule.Service.Changed += (_, _) => Dispatcher.InvokeAsync(RefreshMediaAsync);
+        _ = RefreshMediaAsync();
+
+        PushNotification("Nexus Island", "Остров активен. Ctrl+Alt+Space — панель, Ctrl+Alt+N — скрыть/показать.", NotificationPriority.Low);
+    }
+
+    public void ShutdownCleanly()
+    {
+        _clockTimer.Stop();
+        _clipboardTimer.Stop();
+        _fullscreenTimer.Stop();
+        _collapseTimer.Stop();
+        _notificationTimer.Stop();
+
+        var source = PresentationSource.FromVisual(this) as HwndSource;
+        if (source is not null)
+        {
+            Win32.UnregisterGlobalHotKeys(source.Handle);
+            source.RemoveHook(WndProcHook);
+        }
+
+        _settingsStore.Save(_settings);
+        _clipboardStore.Save(_clipboardModule.History);
+        _registry.ShutdownAll();
+        SystemEventsPowerUnsubscribe();
+    }
+
+    // ---------------------------------------------------------------- state machine
+
+    public void SetState(IslandState state, bool animate = true)
+    {
+        if (state == IslandState.Hidden)
+        {
+            _state = IslandState.Hidden;
+            Hide();
+            return;
+        }
+
+        if (_state == IslandState.Hidden && !IsVisible)
+        {
+            Show();
+            Win32.ApplyIslandStyle(this);
+        }
+
+        _stateBeforeNotification = _state == IslandState.Notification ? _stateBeforeNotification : _state;
+        _state = state;
+
+        IdlePanel.Visibility = state is IslandState.Idle or IslandState.Focus ? Visibility.Visible : Visibility.Collapsed;
+        HoverPanel.Visibility = state == IslandState.Hover ? Visibility.Visible : Visibility.Collapsed;
+        NotificationPanel.Visibility = state == IslandState.Notification ? Visibility.Visible : Visibility.Collapsed;
+        ExpandedPanel.Visibility = state == IslandState.Expanded ? Visibility.Visible : Visibility.Collapsed;
+
+        if (state == IslandState.Focus)
+        {
+            // Focus keeps only the clock: hide media text, cpu chip and the music glyph.
+            IdleMediaText.Visibility = Visibility.Collapsed;
+            if (IdlePanel.Children.Count > 3) IdlePanel.Children[3].Visibility = Visibility.Collapsed;
+            if (IdlePanel.Children.Count > 0) IdlePanel.Children[0].Visibility = Visibility.Collapsed;
+        }
+        else
+        {
+            IdleMediaText.Visibility = Visibility.Visible;
+            if (IdlePanel.Children.Count > 3) IdlePanel.Children[3].Visibility = Visibility.Visible;
+            if (IdlePanel.Children.Count > 0) IdlePanel.Children[0].Visibility = Visibility.Visible;
+        }
+
+        AnimateToSize(state, animate);
+        Reposition(animate: false, useCurrentSize: true);
+
+        if (state == IslandState.Expanded)
+        {
+            RefreshMediaAsync();
+            RefreshSystemUi(_systemModule.Monitor.Sample());
+            RefreshVolumeUi();
+            RefreshLauncherUi(SearchBox.Text);
+            RefreshClipboardUi();
+            RefreshNotificationUi();
+        }
+
+        if (state == IslandState.Notification)
+        {
+            _notificationTimer.Stop();
+            _notificationTimer.Start();
+        }
+        else
+        {
+            _notificationTimer.Stop();
+        }
+
+        if (state != IslandState.Expanded)
+        {
+            SetKeyboardInteractive(false);
+        }
+    }
+
+    public void ToggleExpanded()
+    {
+        if (_state == IslandState.Hidden || _hiddenByFullscreen)
+        {
+            _hiddenByFullscreen = false;
+            SetState(_settings.FocusMode ? IslandState.Focus : IslandState.Idle);
+            return;
+        }
+
+        SetState(_state == IslandState.Expanded ? (_settings.FocusMode ? IslandState.Focus : IslandState.Idle) : IslandState.Expanded);
+    }
+
+    private void AnimateToSize(IslandState state, bool animate)
+    {
+        var size = Sizes[state];
+        double scale = _settings.Scale;
+        double targetW = size.Width * scale;
+        double targetH = size.Height * scale;
+
+        if (!animate)
+        {
+            Width = targetW;
+            Height = targetH;
+            Shell.CornerRadius = new CornerRadius(size.Radius * scale);
+            return;
+        }
+
+        var easing = state == IslandState.Expanded
+            ? (IEasingFunction)new BackEase { EasingMode = EasingMode.EaseOut, Amplitude = 0.25 }
+            : new CubicEase { EasingMode = EasingMode.EaseOut };
+        var duration = TimeSpan.FromMilliseconds(state == IslandState.Expanded ? 360 : 280);
+
+        BeginAnimation(WidthProperty, new DoubleAnimation(Width, targetW, duration) { EasingFunction = easing });
+        BeginAnimation(HeightProperty, new DoubleAnimation(Height, targetH, duration) { EasingFunction = easing });
+        // Corner radius follows the size instantly; animating it adds visual noise at these durations.
+        Shell.CornerRadius = new CornerRadius(size.Radius * scale);
+
+        // Gentle content crossfade so panel swaps don't pop.
+        Root.BeginAnimation(OpacityProperty, new DoubleAnimation(0.35, 1.0, TimeSpan.FromMilliseconds(180)));
+    }
+
+    /// <summary>Anchors the island to the top-center of the configured monitor.</summary>
+    private void Reposition(bool animate, bool useCurrentSize = false)
+    {
+        try
+        {
+            var monitors = MonitorPlacement.GetMonitors(this);
+            if (monitors.Count == 0) return;
+            int index = Math.Clamp(_settings.MonitorIndex, 0, monitors.Count - 1);
+            var work = monitors[index].DipWorkArea;
+
+            double w = useCurrentSize ? Width : Sizes[_state].Width * _settings.Scale;
+            double h = useCurrentSize ? Height : Sizes[_state].Height * _settings.Scale;
+            double targetLeft = MonitorPlacement.CenterX(work) - w / 2;
+            double targetTop = MonitorPlacement.TopY(work, _settings.TopOffset);
+
+            if (animate && IsLoaded)
+            {
+                var duration = TimeSpan.FromMilliseconds(240);
+                var easing = new CubicEase { EasingMode = EasingMode.EaseOut };
+                BeginAnimation(LeftProperty, new DoubleAnimation(Left, targetLeft, duration) { EasingFunction = easing });
+                BeginAnimation(TopProperty, new DoubleAnimation(Top, targetTop, duration) { EasingFunction = easing });
+            }
+            else
+            {
+                Left = targetLeft;
+                Top = targetTop;
+            }
+        }
+        catch (Exception ex)
+        {
+            FileLogger.Write($"reposition failed: {ex.Message}");
+        }
+    }
+
+    // ---------------------------------------------------------------- mouse / hotkeys
+
+    private void Root_MouseEnter(object sender, MouseEventArgs e)
+    {
+        _collapseTimer.Stop();
+        if (_state == IslandState.Idle && !_settings.FocusMode)
+        {
+            SetState(IslandState.Hover);
+        }
+    }
+
+    private void Root_MouseLeave(object sender, MouseEventArgs e)
+    {
+        if (_state is IslandState.Hover or IslandState.Expanded)
+        {
+            _collapseTimer.Start();
+        }
+    }
+
+    private void Root_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        if (_state is IslandState.Idle or IslandState.Hover or IslandState.Focus)
+        {
+            SetState(IslandState.Expanded);
+        }
+    }
+
+    private IntPtr WndProcHook(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
+    {
+        if (msg == Win32.WM_HOTKEY)
+        {
+            int id = wParam.ToInt32();
+            if (id == Win32.HOTKEY_TOGGLE)
+            {
+                if (_state == IslandState.Hidden) SetState(_settings.FocusMode ? IslandState.Focus : IslandState.Idle);
+                else SetState(IslandState.Hidden);
+                handled = true;
+            }
+            else if (id == Win32.HOTKEY_EXPAND)
+            {
+                ToggleExpanded();
+                if (_state == IslandState.Expanded)
+                {
+                    SetKeyboardInteractive(true);
+                    SearchBox.Focus();
+                    SearchBox.SelectAll();
+                }
+                handled = true;
+            }
+            else if (id == Win32.HOTKEY_HIDE)
+            {
+                SetState(IslandState.Hidden);
+                handled = true;
+            }
+        }
+
+        return IntPtr.Zero;
+    }
+
+    /// <summary>
+    /// The island normally never takes keyboard focus (WS_EX_NOACTIVATE).
+    /// While typing in the launcher search we temporarily allow activation,
+    /// then restore the no-activate style on collapse.
+    /// </summary>
+    private void SetKeyboardInteractive(bool enabled)
+    {
+        var source = PresentationSource.FromVisual(this) as HwndSource;
+        IntPtr hwnd = source?.Handle ?? IntPtr.Zero;
+        if (hwnd == IntPtr.Zero) return;
+
+        int style = NativeMethods.GetWindowLong(hwnd, Win32.GWL_EXSTYLE);
+        if (enabled)
+        {
+            NativeMethods.SetWindowLong(hwnd, Win32.GWL_EXSTYLE, style & ~Win32.WS_EX_NOACTIVATE);
+            Activate();
+        }
+        else
+        {
+            NativeMethods.SetWindowLong(hwnd, Win32.GWL_EXSTYLE, style | Win32.WS_EX_NOACTIVATE);
+        }
+    }
+
+    private void SearchBox_MouseDown(object sender, MouseButtonEventArgs e)
+    {
+        SetKeyboardInteractive(true);
+    }
+
+    private void ScrollViewer_PreviewMouseWheel(object sender, MouseWheelEventArgs e)
+    {
+        // Wheel events over a no-activate window go to the window below; forward scrolling locally.
+        if (sender is ScrollViewer viewer && viewer.ScrollableHeight > 0)
+        {
+            viewer.ScrollToVerticalOffset(viewer.VerticalOffset - e.Delta / 120.0 * 24);
+            e.Handled = true;
+        }
+    }
+
+    // ---------------------------------------------------------------- timers
+
+    private void OnClockTick(object? sender, EventArgs e)
+    {
+        UpdateClock();
+        if (_state == IslandState.Hidden) return;
+
+        var snapshot = _systemModule.Monitor.Sample();
+        UpdateIdleAndHover(snapshot);
+        if (_state == IslandState.Expanded)
+        {
+            RefreshSystemUi(snapshot);
+            _ = RefreshMediaAsync();
+        }
+    }
+
+    private void OnClipboardTick(object? sender, EventArgs e)
+    {
+        if (!_settings.ClipboardHistoryEnabled || _state == IslandState.Hidden) return;
+        try
+        {
+            if (!Clipboard.ContainsText()) return;
+            string? text = Clipboard.GetText();
+            if (_ownClipboardSet)
+            {
+                _ownClipboardSet = false;
+                return;
+            }
+
+            if (_clipboardModule.History.Add(text))
+            {
+                _clipboardStore.Save(_clipboardModule.History);
+                if (_state == IslandState.Expanded) RefreshClipboardUi();
+            }
+        }
+        catch
+        {
+            // Clipboard can be temporarily unavailable (lock screen, busy app) — retry next tick.
+        }
+    }
+
+    private void OnFullscreenTick(object? sender, EventArgs e)
+    {
+        if (!_settings.HideOnFullscreen) return;
+        bool fullscreen = Win32.IsFullscreenAppRunning();
+        if (fullscreen && !_hiddenByFullscreen && _state != IslandState.Hidden)
+        {
+            _hiddenByFullscreen = true;
+            Hide();
+        }
+        else if (!fullscreen && _hiddenByFullscreen)
+        {
+            _hiddenByFullscreen = false;
+            Show();
+            Win32.ApplyIslandStyle(this);
+            Reposition(animate: false);
+        }
+    }
+
+    private void UpdateClock()
+    {
+        var now = DateTime.Now;
+        string time = now.ToString("HH:mm", CultureInfo.CurrentCulture);
+        IdleClock.Text = time;
+        HoverClock.Text = time;
+        ExpandedClock.Text = $"{now:ddd, d MMM} · {time}";
+    }
+
+    private void UpdateIdleAndHover(SystemSnapshot snapshot)
+    {
+        string cpuText = $"CPU {snapshot.CpuPercent:0}%";
+        IdleCpu.Text = cpuText;
+        HoverCpu.Text = cpuText;
+        HoverRam.Text = $"RAM {snapshot.MemoryPercent:0}%";
+        HoverBattery.Text = snapshot.BatteryPercent is int b ? $"Battery {b}%" : "Battery —";
+
+        if (_settings.CpuWarningThreshold > 0
+            && snapshot.CpuPercent >= _settings.CpuWarningThreshold
+            && DateTimeOffset.Now - _lastCpuAlert > TimeSpan.FromMinutes(5))
+        {
+            _lastCpuAlert = DateTimeOffset.Now;
+            PushNotification("Высокая загрузка процессора", $"CPU {snapshot.CpuPercent:0}% — порог {_settings.CpuWarningThreshold:0}%.", NotificationPriority.High);
+        }
+    }
+
+    // ---------------------------------------------------------------- system
+
+    private void RefreshSystemUi(SystemSnapshot snapshot)
+    {
+        SysCpu.Text = $"{snapshot.CpuPercent:0}%";
+        SysCpuBar.Value = snapshot.CpuPercent;
+
+        SysRam.Text = snapshot.MemoryTotalBytes > 0
+            ? $"{snapshot.MemoryPercent:0}% · {ByteFormatter.Format(snapshot.MemoryUsedBytes)}"
+            : "—";
+        SysRamBar.Value = snapshot.MemoryPercent;
+
+        if (snapshot.GpuPercent is double gpu)
+        {
+            SysGpu.Text = $"{gpu:0}%";
+            SysGpuBar.Value = gpu;
+        }
+        else
+        {
+            SysGpu.Text = "—";
+            SysGpuBar.Value = 0;
+        }
+
+        SysNetwork.Text = snapshot.NetworkDownMbpsLabel > 0 || snapshot.NetworkUpMbpsLabel > 0
+            ? $"↓ {snapshot.NetworkDownMbpsLabel:0.0} · ↑ {snapshot.NetworkUpMbpsLabel:0.0} Mbps"
+            : "—";
+
+        SysBattery.Text = snapshot.BatteryPercent is int bp
+            ? $"Батарея: {bp}% ({snapshot.BatteryState})"
+            : string.Empty;
+
+        SysDrive.Text = snapshot.PrimaryDriveUsedPercent is double dp && snapshot.PrimaryDriveName is not null
+            ? $"Диск {snapshot.PrimaryDriveName}: занято {dp:0}%"
+            : string.Empty;
+
+        var top = _systemModule.Monitor.TopProcesses(3);
+        SysTop.Text = top.Count > 0
+            ? "Топ по памяти: " + string.Join(" · ", top.Select(p => $"{p.Name} {ByteFormatter.Format(p.WorkingSetBytes)}"))
+            : string.Empty;
+    }
+
+    // ---------------------------------------------------------------- media
+
+    private async Task RefreshMediaAsync()
+    {
+        try
+        {
+            var media = await _mediaModule.Service.GetStateAsync();
+            if (!Dispatcher.CheckAccess())
+            {
+                await Dispatcher.InvokeAsync(() => ApplyMediaState(media));
+                return;
+            }
+
+            ApplyMediaState(media);
+        }
+        catch (Exception ex)
+        {
+            FileLogger.Write($"media refresh failed: {ex.Message}");
+        }
+    }
+
+    private void ApplyMediaState(MediaService.MediaState media)
+    {
+        if (!media.IsAvailable || string.IsNullOrWhiteSpace(media.Title))
+        {
+            MediaTitle.Text = "Ничего не воспроизводится";
+            MediaArtist.Text = string.Empty;
+            MediaProgress.Value = 0;
+            MediaPosition.Text = "0:00";
+            MediaDuration.Text = "-0:00";
+            IdleMediaText.Text = string.Empty;
+            PlayPauseIcon.Data = (Geometry)FindResource("Icon.Play");
+            return;
+        }
+
+        MediaTitle.Text = media.Title;
+        MediaArtist.Text = media.Artist;
+        IdleMediaText.Text = string.IsNullOrWhiteSpace(media.Artist) ? media.Title : $"{media.Title} — {media.Artist}";
+
+        double total = media.Duration.TotalSeconds;
+        MediaProgress.Maximum = total > 0 ? 100 : 1;
+        MediaProgress.Value = total > 0 ? Math.Clamp(100.0 * media.Position.TotalSeconds / total, 0, 100) : 0;
+        MediaPosition.Text = FormatTime(media.Position);
+        MediaDuration.Text = "-" + FormatTime(total > 0 ? media.Duration - media.Position : TimeSpan.Zero);
+        PlayPauseIcon.Data = (Geometry)FindResource(media.IsPlaying ? "Icon.Pause" : "Icon.Play");
+
+        if (media.AlbumArtPng is { Length: > 0 } art)
+        {
+            int hash = art.GetHashCode();
+            if (hash != _lastArtHash)
+            {
+                _lastArtHash = hash;
+                try
+                {
+                    using var ms = new MemoryStream(art);
+                    var image = new BitmapImage();
+                    image.BeginInit();
+                    image.CacheOption = BitmapCacheOption.OnLoad;
+                    image.StreamSource = ms;
+                    image.EndInit();
+                    image.Freeze();
+                    AlbumArt.Source = image;
+                }
+                catch { AlbumArt.Source = null; }
+            }
+        }
+        else if (_lastArtHash != 0)
+        {
+            _lastArtHash = 0;
+            AlbumArt.Source = null;
+        }
+    }
+
+    private static string FormatTime(TimeSpan value)
+    {
+        if (value < TimeSpan.Zero) value = TimeSpan.Zero;
+        return value.TotalHours >= 1
+            ? $"{(int)value.TotalHours}:{value.Minutes:00}:{value.Seconds:00}"
+            : $"{value.Minutes}:{value.Seconds:00}";
+    }
+
+    private async void PlayPauseButton_Click(object sender, RoutedEventArgs e)
+    {
+        await _mediaModule.Service.TogglePlayPauseAsync();
+        await RefreshMediaAsync();
+    }
+
+    private async void NextButton_Click(object sender, RoutedEventArgs e)
+    {
+        await _mediaModule.Service.NextAsync();
+        await RefreshMediaAsync();
+    }
+
+    private async void PrevButton_Click(object sender, RoutedEventArgs e)
+    {
+        await _mediaModule.Service.PreviousAsync();
+        await RefreshMediaAsync();
+    }
+
+    // ---------------------------------------------------------------- volume
+
+    private void RefreshVolumeUi()
+    {
+        double? volume = AudioVolume.GetScalar();
+        bool? muted = AudioVolume.GetMute();
+        _settingVolume = true;
+        try
+        {
+            if (volume is double v)
+            {
+                VolumeSlider.Value = v * 100;
+                VolumeLabel.Text = $"{v * 100:0}%";
+            }
+            else
+            {
+                VolumeLabel.Text = "—";
+            }
+
+            VolumeIcon.Data = (Geometry)FindResource(muted == true ? "Icon.Mute" : "Icon.Volume");
+        }
+        finally
+        {
+            _settingVolume = false;
+        }
+    }
+
+    private void VolumeSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        // Fires during InitializeComponent before VolumeLabel exists — guard against init order.
+        if (_settingVolume || VolumeLabel is null) return;
+        double value = e.NewValue / 100.0;
+        AudioVolume.SetScalar(value);
+        VolumeLabel.Text = $"{e.NewValue:0}%";
+        if (value > 0 && AudioVolume.GetMute() == true)
+        {
+            AudioVolume.SetMute(false);
+            VolumeIcon.Data = (Geometry)FindResource("Icon.Volume");
+        }
+    }
+
+    private void MuteButton_Click(object sender, RoutedEventArgs e)
+    {
+        bool currentlyMuted = AudioVolume.GetMute() ?? false;
+        AudioVolume.SetMute(!currentlyMuted);
+        VolumeIcon.Data = (Geometry)FindResource(currentlyMuted ? "Icon.Volume" : "Icon.Mute");
+    }
+
+    // ---------------------------------------------------------------- launcher
+
+    private void RefreshLauncherUi(string query)
+    {
+        LauncherResults.Children.Clear();
+        var items = _launcherModule.Service.GetItems();
+        var results = LauncherSearch.Search(query, items, _settings.PinnedAppIds, maxResults: 8);
+        if (results.Count == 0)
+        {
+            LauncherResults.Children.Add(new TextBlock
+            {
+                Text = string.IsNullOrWhiteSpace(query) ? "Начните вводить название приложения." : "Ничего не найдено.",
+                Style = (Style)FindResource("Text.Secondary"),
+                Margin = new Thickness(2, 4, 0, 0),
+            });
+            return;
+        }
+
+        foreach (var item in results)
+        {
+            var row = BuildLauncherRow(item);
+            LauncherResults.Children.Add(row);
+        }
+    }
+
+    private UIElement BuildLauncherRow(LaunchItem item)
+    {
+        var panel = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 2, 0, 2) };
+        var tile = new Border
+        {
+            Width = 26,
+            Height = 26,
+            CornerRadius = new CornerRadius(8),
+            Background = (Brush)FindResource("ChipBgBrush"),
+            Child = new TextBlock
+            {
+                Text = InitialOf(item.Name),
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+                Style = (Style)FindResource("Text.Body"),
+                FontWeight = FontWeights.SemiBold,
+            },
+        };
+        var label = new TextBlock
+        {
+            Text = item.Name,
+            Style = (Style)FindResource("Text.Body"),
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(10, 0, 0, 0),
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            MaxWidth = 300,
+        };
+        panel.Children.Add(tile);
+        panel.Children.Add(label);
+
+        var button = new Button
+        {
+            Content = panel,
+            Background = Brushes.Transparent,
+            BorderThickness = new Thickness(0),
+            HorizontalContentAlignment = HorizontalAlignment.Stretch,
+            Padding = new Thickness(6, 4, 6, 4),
+            Cursor = Cursors.Hand,
+            Focusable = false,
+        };
+        button.Click += (_, _) =>
+        {
+            if (_launcherModule.Service.Launch(item))
+            {
+                // Remember recently used at the top of the pinned list (max 5).
+                _settings.PinnedAppIds.Remove(item.Id);
+                _settings.PinnedAppIds.Insert(0, item.Id);
+                _settings.PinnedAppIds = _settings.PinnedAppIds.Take(5).ToList();
+                _settingsStore.Save(_settings);
+                SetState(IslandState.Idle);
+            }
+        };
+        return button;
+    }
+
+    private static string InitialOf(string name) =>
+        string.IsNullOrWhiteSpace(name) ? "?" : name.Trim()[..1].ToUpperInvariant();
+
+    private void SearchBox_TextChanged(object sender, TextChangedEventArgs e)
+    {
+        if (LauncherResults is null) return; // during InitializeComponent
+        RefreshLauncherUi(SearchBox.Text);
+    }
+
+    private void SearchBox_KeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Enter && LauncherResults.Children.Count > 0 && LauncherResults.Children[0] is Button button)
+        {
+            button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            e.Handled = true;
+        }
+        else if (e.Key == Key.Escape)
+        {
+            SetKeyboardInteractive(false);
+            SetState(IslandState.Idle);
+            e.Handled = true;
+        }
+    }
+
+    // ---------------------------------------------------------------- clipboard
+
+    private void RefreshClipboardUi()
+    {
+        ClipboardList.Children.Clear();
+        var entries = _clipboardModule.History.Entries;
+        ClipboardEmpty.Visibility = entries.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+
+        foreach (var entry in entries.Take(8))
+        {
+            ClipboardList.Children.Add(BuildClipboardRow(entry));
+        }
+    }
+
+    private UIElement BuildClipboardRow(ClipboardEntry entry)
+    {
+        string preview = entry.Text.Replace("\r", " ").Replace("\n", " ");
+        if (preview.Length > 90) preview = preview[..90] + "…";
+
+        var text = new TextBlock
+        {
+            Text = preview,
+            Style = (Style)FindResource("Text.Secondary"),
+            VerticalAlignment = VerticalAlignment.Center,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            MaxWidth = 290,
+        };
+
+        var pinButton = new Button
+        {
+            Style = (Style)FindResource("IconButton"),
+            Width = 24,
+            Height = 24,
+            ToolTip = entry.IsPinned ? "Открепить" : "Закрепить",
+            Content = new WpfPath
+            {
+                Width = 11,
+                Height = 11,
+                Stretch = Stretch.Uniform,
+                Stroke = entry.IsPinned ? (Brush)FindResource("AccentBrush") : (Brush)FindResource("TextTertiaryBrush"),
+                StrokeThickness = 1.6,
+                Data = (Geometry)FindResource("Icon.Pin"),
+            },
+        };
+        pinButton.Click += (_, _) =>
+        {
+            _clipboardModule.History.TogglePin(entry.Id);
+            _clipboardStore.Save(_clipboardModule.History);
+            RefreshClipboardUi();
+        };
+
+        var panel = new Grid();
+        panel.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        panel.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        Grid.SetColumn(text, 0);
+        Grid.SetColumn(pinButton, 1);
+        panel.Children.Add(text);
+        panel.Children.Add(pinButton);
+
+        var button = new Button
+        {
+            Content = panel,
+            Background = Brushes.Transparent,
+            BorderThickness = new Thickness(0),
+            HorizontalContentAlignment = HorizontalAlignment.Stretch,
+            Padding = new Thickness(6, 5, 6, 5),
+            Cursor = Cursors.Hand,
+            Focusable = false,
+        };
+        button.Click += (_, _) =>
+        {
+            try
+            {
+                _ownClipboardSet = true;
+                Clipboard.SetText(entry.Text);
+                SetState(IslandState.Idle);
+            }
+            catch (Exception ex)
+            {
+                FileLogger.Write($"clipboard restore failed: {ex.Message}");
+            }
+        };
+        return button;
+    }
+
+    private void ClearClipboard_Click(object sender, RoutedEventArgs e)
+    {
+        _clipboardModule.History.ClearUnpinned();
+        _clipboardStore.Save(_clipboardModule.History);
+        RefreshClipboardUi();
+    }
+
+    // ---------------------------------------------------------------- notifications
+
+    public void PushNotification(string title, string body, NotificationPriority priority = NotificationPriority.Normal)
+    {
+        var notification = new IslandNotification(title, body, priority);
+        _notificationsModule.Items.Insert(0, notification);
+        if (_notificationsModule.Items.Count > 30)
+        {
+            _notificationsModule.Items.RemoveAt(_notificationsModule.Items.Count - 1);
+        }
+
+        Dispatcher.InvokeAsync(() =>
+        {
+            RefreshNotificationUi();
+            if (!_settings.DoNotDisturb && priority != NotificationPriority.Low
+                && _state is IslandState.Idle or IslandState.Hover or IslandState.Focus)
+            {
+                NotifTitle.Text = title;
+                NotifBody.Text = body;
+                SetState(IslandState.Notification);
+            }
+        });
+    }
+
+    private void RefreshNotificationUi()
+    {
+        NotificationList.Children.Clear();
+        var items = _notificationsModule.Items;
+        NotificationEmpty.Visibility = items.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        foreach (var item in items.Take(5))
+        {
+            NotificationList.Children.Add(new TextBlock
+            {
+                Text = $"{item.Timestamp:HH:mm}  {item.Title} — {item.Body}",
+                Style = (Style)FindResource("Text.Secondary"),
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                MaxWidth = 380,
+                Margin = new Thickness(0, 0, 0, 4),
+            });
+        }
+    }
+
+    // ---------------------------------------------------------------- settings UI / theme
+
+    private void LoadSettingsIntoUi()
+    {
+        _loadingSettings = true;
+        try
+        {
+            OpacitySlider.Value = _settings.Opacity * 100;
+            ScaleSlider.Value = _settings.Scale * 100;
+            OpacityLabel.Text = $"{_settings.Opacity * 100:0}%";
+            ScaleLabel.Text = $"{_settings.Scale:0.00}×";
+            DndCheckBox.IsChecked = _settings.DoNotDisturb;
+            AutoStartCheckBox.IsChecked = _settings.AutoStart;
+            ClipboardCheckBox.IsChecked = _settings.ClipboardHistoryEnabled;
+            UpdateDndIcon();
+            UpdateThemeButtons();
+            UpdateSettingsMeta();
+            TrayMenuStateChanged?.Invoke(_settings.DoNotDisturb, _settings.FocusMode);
+        }
+        finally
+        {
+            _loadingSettings = false;
+        }
+    }
+
+    private void UpdateSettingsMeta()
+    {
+        try
+        {
+            var monitors = MonitorPlacement.GetMonitors(this);
+            string monitorText = monitors.Count > 0
+                ? $"Монитор: {Math.Clamp(_settings.MonitorIndex, 0, monitors.Count - 1) + 1} из {monitors.Count}"
+                : "Монитор: основной";
+            SettingsMeta.Text = $"{monitorText} · v0.1.0 · Модулей: {_registry.Modules.Count} (падает изолированно)";
+        }
+        catch
+        {
+            SettingsMeta.Text = "v0.1.0";
+        }
+    }
+
+    private void SaveSettings()
+    {
+        _settings = _settings.Sanitized();
+        _settingsStore.Save(_settings);
+        TrayMenuStateChanged?.Invoke(_settings.DoNotDisturb, _settings.FocusMode);
+    }
+
+    private void ApplyTheme()
+    {
+        bool dark = _settings.Theme switch
+        {
+            IslandTheme.Dark => true,
+            IslandTheme.Light => false,
+            _ => IsWindowsDarkTheme(),
+        };
+
+        var merged = Resources.MergedDictionaries;
+        string themePath = dark ? "DesignSystem/Dark.xaml" : "DesignSystem/Light.xaml";
+        var baseUri = new Uri("pack://application:,,,/NexusIsland;component/" + themePath, UriKind.Absolute);
+        var themeDict = new ResourceDictionary { Source = baseUri };
+        // Replace any other theme dictionary in place, keeping Controls.xaml last.
+        for (int i = merged.Count - 1; i >= 0; i--)
+        {
+            var candidate = merged[i];
+            if (candidate.Source is not null
+                && (candidate.Source.OriginalString.Contains("Dark.xaml") || candidate.Source.OriginalString.Contains("Light.xaml")))
+            {
+                merged.RemoveAt(i);
+            }
+        }
+
+        merged.Insert(0, themeDict);
+        UpdateThemeButtons();
+    }
+
+    private static bool IsWindowsDarkTheme()
+    {
+        try
+        {
+            using var key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(
+                @"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");
+            object? value = key?.GetValue("AppsUseLightTheme");
+            return value is int i && i == 0;
+        }
+        catch
+        {
+            return true;
+        }
+    }
+
+    private void UpdateThemeButtons()
+    {
+        SetThemeButtonState(ThemeAutoButton, _settings.Theme == IslandTheme.Auto);
+        SetThemeButtonState(ThemeDarkButton, _settings.Theme == IslandTheme.Dark);
+        SetThemeButtonState(ThemeLightButton, _settings.Theme == IslandTheme.Light);
+    }
+
+    private void SetThemeButtonState(Button button, bool active)
+    {
+        button.Background = active ? (Brush)FindResource("AccentBrush") : Brushes.Transparent;
+        button.Foreground = active ? Brushes.White : (Brush)FindResource("TextPrimaryBrush");
+    }
+
+    private void ThemeButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button { Tag: string tag } && Enum.TryParse<IslandTheme>(tag, out var theme))
+        {
+            _settings.Theme = theme;
+            SaveSettings();
+            ApplyTheme();
+        }
+    }
+
+    private void OpacitySlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (_loadingSettings || OpacityLabel is null) return;
+        _settings.Opacity = e.NewValue / 100.0;
+        OpacityLabel.Text = $"{e.NewValue:0}%";
+        Shell.Opacity = _settings.Sanitized().Opacity;
+        SaveSettings();
+    }
+
+    private void ScaleSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (_loadingSettings || ScaleLabel is null) return;
+        _settings.Scale = e.NewValue / 100.0;
+        ScaleLabel.Text = $"{_settings.Scale:0.00}×";
+        _settings = _settings.Sanitized();
+        var size = Sizes[_state == IslandState.Hidden ? IslandState.Idle : _state];
+        Width = size.Width * _settings.Scale;
+        Height = size.Height * _settings.Scale;
+        Shell.CornerRadius = new CornerRadius(size.Radius * _settings.Scale);
+        Reposition(animate: false, useCurrentSize: true);
+        SaveSettings();
+    }
+
+    private void DndCheckBox_Click(object sender, RoutedEventArgs e)
+    {
+        if (_loadingSettings) return;
+        SetDoNotDisturb(DndCheckBox.IsChecked == true);
+    }
+
+    private void ClipboardCheckBox_Click(object sender, RoutedEventArgs e)
+    {
+        if (_loadingSettings) return;
+        _settings.ClipboardHistoryEnabled = ClipboardCheckBox.IsChecked == true;
+        SaveSettings();
+    }
+
+    private void AutoStartCheckBox_Click(object sender, RoutedEventArgs e)
+    {
+        if (_loadingSettings) return;
+        bool enabled = AutoStartCheckBox.IsChecked == true;
+        _settings.AutoStart = enabled;
+        try { AutoStartManager.SetEnabled(enabled); }
+        catch (Exception ex) { FileLogger.Write($"autostart toggle failed: {ex.Message}"); }
+        SaveSettings();
+    }
+
+    private void UpdateDndIcon()
+    {
+        DndIcon.Data = (Geometry)FindResource(_settings.DoNotDisturb ? "Icon.BellOff" : "Icon.Bell");
+        DndIcon.Stroke = (Brush)FindResource(_settings.DoNotDisturb ? "AccentBrush" : "TextSecondaryBrush");
+    }
+
+    // ---------------------------------------------------------------- header buttons / public API
+
+    private void DndButton_Click(object sender, RoutedEventArgs e) => SetDoNotDisturb(!_settings.DoNotDisturb);
+
+    private void FocusButton_Click(object sender, RoutedEventArgs e) => SetFocusMode(!_settings.FocusMode);
+
+    private void CollapseButton_Click(object sender, RoutedEventArgs e) => SetState(_settings.FocusMode ? IslandState.Focus : IslandState.Idle);
+
+    private void HideButton_Click(object sender, RoutedEventArgs e) => SetState(IslandState.Hidden);
+
+    private void ExitButton_Click(object sender, RoutedEventArgs e) => Application.Current.Shutdown();
+
+    public void SetDoNotDisturb(bool enabled)
+    {
+        _settings.DoNotDisturb = enabled;
+        DndCheckBox.IsChecked = enabled;
+        UpdateDndIcon();
+        SaveSettings();
+    }
+
+    public void SetFocusMode(bool enabled)
+    {
+        _settings.FocusMode = enabled;
+        SaveSettings();
+        if (enabled && _state is IslandState.Idle or IslandState.Hover or IslandState.Expanded)
+        {
+            SetState(IslandState.Focus);
+        }
+        else if (!enabled && _state == IslandState.Focus)
+        {
+            SetState(IslandState.Idle);
+        }
+    }
+
+    // ---------------------------------------------------------------- system events (sleep / lock / display)
+
+    private void SystemEventsPowerSubscribe()
+    {
+        Microsoft.Win32.SystemEvents.PowerModeChanged += OnPowerModeChanged;
+        Microsoft.Win32.SystemEvents.SessionSwitch += OnSessionSwitch;
+        Microsoft.Win32.SystemEvents.DisplaySettingsChanged += OnDisplaySettingsChanged;
+    }
+
+    private void SystemEventsPowerUnsubscribe()
+    {
+        Microsoft.Win32.SystemEvents.PowerModeChanged -= OnPowerModeChanged;
+        Microsoft.Win32.SystemEvents.SessionSwitch -= OnSessionSwitch;
+        Microsoft.Win32.SystemEvents.DisplaySettingsChanged -= OnDisplaySettingsChanged;
+    }
+
+    private void OnPowerModeChanged(object sender, Microsoft.Win32.PowerModeChangedEventArgs e)
+    {
+        if (e.Mode == Microsoft.Win32.PowerModes.Resume)
+        {
+            Dispatcher.InvokeAsync(() =>
+            {
+                Win32.ApplyIslandStyle(this);
+                Reposition(animate: false);
+                _ = RefreshMediaAsync();
+            });
+        }
+    }
+
+    private void OnSessionSwitch(object sender, Microsoft.Win32.SessionSwitchEventArgs e)
+    {
+        // On unlock we deliberately do nothing fancy: timers kept running and
+        // clipboard polling guards itself against the locked desktop.
+    }
+
+    private void OnDisplaySettingsChanged(object? sender, EventArgs e)
+    {
+        Dispatcher.InvokeAsync(() => Reposition(animate: false));
+    }
+}
+
+/// <summary>Small P/Invoke surface kept apart from Win32.cs statics.</summary>
+internal static class NativeMethods
+{
+    [System.Runtime.InteropServices.DllImport("user32.dll", SetLastError = true)]
+    public static extern int GetWindowLong(IntPtr hWnd, int nIndex);
+
+    [System.Runtime.InteropServices.DllImport("user32.dll", SetLastError = true)]
+    public static extern int SetWindowLong(IntPtr hWnd, int nIndex, int dwNewLong);
+}

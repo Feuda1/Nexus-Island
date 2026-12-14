@@ -1,0 +1,16 @@
+# Build output
+bin/
+obj/
+artifacts/*.tmp
+
+# User data / logs (never commit)
+development/.iteration.lock
+development/STOP
+
+# IDE / OS
+.vs/
+.vscode/
+*.user
+.idea/
+Thumbs.db
+Desktop.ini

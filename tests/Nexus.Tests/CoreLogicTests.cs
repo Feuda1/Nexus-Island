@@ -1,0 +1,211 @@
+using Nexus.Core;
+using Xunit;
+
+namespace Nexus.Tests;
+
+public class CpuUsageCalculatorTests
+{
+    [Fact]
+    public void FullyIdle_IsZeroPercent()
+    {
+        // idle advances by the whole kernel+user delta => 0% busy
+        double? result = CpuUsageCalculator.Compute(
+            prevIdle: 100, prevKernel: 100, prevUser: 100,
+            nextIdle: 200, nextKernel: 150, nextUser: 150);
+        Assert.Equal(0, result);
+    }
+
+    [Fact]
+    public void FullyBusy_IsHundredPercent()
+    {
+        double? result = CpuUsageCalculator.Compute(
+            prevIdle: 100, prevKernel: 100, prevUser: 100,
+            nextIdle: 100, nextKernel: 150, nextUser: 150);
+        Assert.Equal(100, result);
+    }
+
+    [Fact]
+    public void HalfBusy_IsFiftyPercent()
+    {
+        double? result = CpuUsageCalculator.Compute(0, 0, 0, 50, 60, 40);
+        Assert.Equal(50, result);
+    }
+
+    [Fact]
+    public void NoDelta_ReturnsNull()
+    {
+        Assert.Null(CpuUsageCalculator.Compute(10, 10, 10, 10, 10, 10));
+    }
+}
+
+public class CalculatorAndFormatterTests
+{
+    [Fact]
+    public void MemoryPercent_KnownValues()
+    {
+        Assert.Equal(75, MemoryUsageCalculator.PercentUsed(1000, 250));
+        Assert.Equal(0, MemoryUsageCalculator.PercentUsed(0, 0));
+    }
+
+    [Fact]
+    public void NetworkThroughput_ConvertsToMegabytesPerSecond()
+    {
+        double mbps = NetworkThroughputCalculator.MegaBytesPerSecond(0, 1024 * 1024, 1.0);
+        Assert.Equal(1.0, mbps, precision: 6);
+        Assert.Equal(0, NetworkThroughputCalculator.MegaBytesPerSecond(100, 50, 1.0));
+    }
+
+    [Theory]
+    [InlineData(512UL, "512 B")]
+    [InlineData(1024UL, "1.0 KB")]
+    [InlineData(1536UL, "1.5 KB")]
+    public void ByteFormatter_Formats(ulong bytes, string expected)
+    {
+        Assert.Equal(expected, ByteFormatter.Format(bytes));
+    }
+}
+
+public class LauncherSearchTests
+{
+    private static readonly LaunchItem[] Items =
+    {
+        new("vs", "Visual Studio", "devenv.exe"),
+        new("code", "Visual Studio Code", "code.exe"),
+        new("calc", "Calculator", "calc.exe"),
+        new("term", "Windows Terminal", "wt.exe"),
+    };
+
+    [Fact]
+    public void PrefixMatch_BeatsSubstring()
+    {
+        var results = LauncherSearch.Search("visual", Items, pinnedIds: null);
+        Assert.Equal("vs", results.First().Id);
+    }
+
+    [Fact]
+    public void Acronym_Matches()
+    {
+        var results = LauncherSearch.Search("vs", Items, pinnedIds: null);
+        Assert.Contains(results, i => i.Id == "vs");
+    }
+
+    [Fact]
+    public void Pinned_SortsAboveUnpinned()
+    {
+        var results = LauncherSearch.Search("visual", Items, pinnedIds: new[] { "code" });
+        Assert.Equal("code", results.First().Id);
+    }
+
+    [Fact]
+    public void NoMatch_ReturnsEmpty()
+    {
+        Assert.Empty(LauncherSearch.Search("zzzqqq", Items, pinnedIds: null));
+    }
+}
+
+public class ClipboardHistoryTests
+{
+    [Fact]
+    public void DuplicateText_MovesToTopWithoutDuplicating()
+    {
+        var history = new ClipboardHistory();
+        history.Add("first");
+        history.Add("second");
+        Assert.False(history.Add("first")); // moved, no visible new entry
+        Assert.Equal(2, history.Entries.Count);
+        Assert.Equal("first", history.Entries[0].Text);
+    }
+
+    [Fact]
+    public void Cap_KeepsNewestUnpinnedAndAllPinned()
+    {
+        var history = new ClipboardHistory();
+        history.Add("pinned");
+        history.TogglePin(history.Entries[0].Id);
+        for (int i = 0; i < ClipboardHistory.MaxUnpinnedEntries + 20; i++)
+        {
+            history.Add($"entry-{i}");
+        }
+
+        Assert.Equal(ClipboardHistory.MaxUnpinnedEntries + 1, history.Entries.Count);
+        Assert.Contains(history.Entries, e => e.Text == "pinned" && e.IsPinned);
+    }
+
+    [Fact]
+    public void Prune_RemovesStaleUnpinnedOnly()
+    {
+        var history = new ClipboardHistory();
+        history.Restore(new[]
+        {
+            new ClipboardEntry { Text = "old", CapturedAt = DateTimeOffset.Now.AddDays(-40) },
+            new ClipboardEntry { Text = "old-pinned", IsPinned = true, CapturedAt = DateTimeOffset.Now.AddDays(-40) },
+            new ClipboardEntry { Text = "fresh", CapturedAt = DateTimeOffset.Now },
+        });
+
+        Assert.Equal(1, history.PruneOlderThan(DateTimeOffset.Now, retentionDays: 30));
+        Assert.DoesNotContain(history.Entries, e => e.Text == "old");
+        Assert.Contains(history.Entries, e => e.Text == "old-pinned");
+    }
+
+    [Fact]
+    public void OversizedOrEmptyText_IsIgnored()
+    {
+        var history = new ClipboardHistory();
+        Assert.False(history.Add(""));
+        Assert.False(history.Add(new string('x', ClipboardHistory.MaxTextLength + 1)));
+        Assert.Empty(history.Entries);
+    }
+}
+
+public class SettingsTests
+{
+    [Fact]
+    public void Sanitized_ClampsOutOfRangeValues()
+    {
+        var settings = new IslandSettings { Opacity = 5, Scale = 0.1, TopOffset = -10, MonitorIndex = -3 }
+            .Sanitized();
+        Assert.Equal(1.0, settings.Opacity);
+        Assert.Equal(0.85, settings.Scale);
+        Assert.Equal(0, settings.TopOffset);
+        Assert.Equal(0, settings.MonitorIndex);
+    }
+}
+
+public class ModuleRegistryTests
+{
+    private sealed class OkModule : IIslandModule
+    {
+        public ModuleManifest Manifest { get; } = new("ok", "OK", "1.0", "", Array.Empty<string>(), Array.Empty<string>());
+        public void Initialize(IServiceProvider services) { }
+        public void Shutdown() { }
+    }
+
+    private sealed class ThrowingModule : IIslandModule
+    {
+        public ModuleManifest Manifest { get; } = new("bad", "Bad", "1.0", "", Array.Empty<string>(), Array.Empty<string>());
+        public void Initialize(IServiceProvider services) => throw new InvalidOperationException("boom");
+        public void Shutdown() { }
+    }
+
+    [Fact]
+    public void ThrowingModule_IsIsolatedAsFailed()
+    {
+        var registry = new ModuleRegistry();
+        Assert.True(registry.Register(new OkModule()));
+        Assert.False(registry.Register(new ThrowingModule()));
+
+        Assert.Equal(ModuleStatus.Running, registry.Modules.Single(m => m.Manifest.Id == "ok").Status);
+        var bad = registry.Modules.Single(m => m.Manifest.Id == "bad");
+        Assert.Equal(ModuleStatus.Failed, bad.Status);
+        Assert.Contains("boom", bad.LastError);
+    }
+
+    [Fact]
+    public void DuplicateRegistration_IsIgnored()
+    {
+        var registry = new ModuleRegistry();
+        Assert.True(registry.Register(new OkModule()));
+        Assert.False(registry.Register(new OkModule()));
+        Assert.Single(registry.Modules);
+    }
+}

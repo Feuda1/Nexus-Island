@@ -1,0 +1,59 @@
+namespace Nexus.Core;
+
+/// <summary>
+/// User settings persisted as JSON in %APPDATA%\NexusIsland\settings.json.
+/// Pure data + clamping rules so it stays unit-testable without the shell.
+/// </summary>
+public sealed class IslandSettings
+{
+    public IslandTheme Theme { get; set; } = IslandTheme.Auto;
+
+    /// <summary>0.55 .. 1.0 — opacity of the island surface.</summary>
+    public double Opacity { get; set; } = 0.96;
+
+    /// <summary>0.85 .. 1.30 — global island size multiplier.</summary>
+    public double Scale { get; set; } = 1.0;
+
+    /// <summary>Pixels from the top edge of the work area.</summary>
+    public int TopOffset { get; set; } = 10;
+
+    /// <summary>Index into the enumerated monitors; 0 = primary.</summary>
+    public int MonitorIndex { get; set; }
+
+    public bool DoNotDisturb { get; set; }
+    public bool FocusMode { get; set; }
+    public bool AutoStart { get; set; }
+    public bool ClipboardHistoryEnabled { get; set; } = true;
+    public bool ClipboardRetentionDays { get; set; } = true;
+    public int ClipboardRetentionDaysCount { get; set; } = 30;
+    public bool HideOnFullscreen { get; set; } = true;
+    public bool ShowTrayIcon { get; set; } = true;
+
+    /// <summary>CPU % above which a (throttled) warning notification is raised. 0 = off.</summary>
+    public double CpuWarningThreshold { get; set; } = 92;
+
+    public List<string> PinnedAppIds { get; set; } = new();
+
+    /// <summary>Returns a copy with every value forced into its valid range.</summary>
+    public IslandSettings Sanitized()
+    {
+        return new IslandSettings
+        {
+            Theme = Theme,
+            Opacity = Math.Clamp(Opacity, 0.55, 1.0),
+            Scale = Math.Clamp(Scale, 0.85, 1.30),
+            TopOffset = Math.Clamp(TopOffset, 0, 120),
+            MonitorIndex = Math.Max(0, MonitorIndex),
+            DoNotDisturb = DoNotDisturb,
+            FocusMode = FocusMode,
+            AutoStart = AutoStart,
+            ClipboardHistoryEnabled = ClipboardHistoryEnabled,
+            ClipboardRetentionDays = ClipboardRetentionDays,
+            ClipboardRetentionDaysCount = Math.Clamp(ClipboardRetentionDaysCount, 1, 365),
+            HideOnFullscreen = HideOnFullscreen,
+            ShowTrayIcon = ShowTrayIcon,
+            CpuWarningThreshold = Math.Clamp(CpuWarningThreshold, 0, 100),
+            PinnedAppIds = PinnedAppIds?.Where(p => !string.IsNullOrWhiteSpace(p)).Distinct().ToList() ?? new(),
+        };
+    }
+}
