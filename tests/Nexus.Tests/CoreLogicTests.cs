@@ -195,6 +195,46 @@ public class ClipboardHistoryTests
         Assert.Contains(history.Entries, e => e.Kind == ClipboardEntryKind.Image && e.ContentHash == "ok");
         Assert.Contains(history.Entries, e => e.Text == "text-entry");
     }
+
+    [Fact]
+    public void Filter_MatchesTextCaseInsensitivelyAndKeepsOrder()
+    {
+        var history = new ClipboardHistory();
+        history.Add("Hello World");
+        history.Add("unrelated note");
+        history.AddImage(new byte[] { 1 }, "img");
+
+        // Newest first: image, unrelated, Hello World.
+        var hits = history.Filter("hello");
+        var hit = Assert.Single(hits);
+        Assert.Equal("Hello World", hit.Text);
+
+        Assert.Equal(3, history.Filter(null).Count);
+        Assert.Equal(3, history.Filter("  ").Count);
+        Assert.Empty(history.Filter("zzz-no-match"));
+        Assert.Equal(3, history.Entries.Count); // filtering never mutates history
+    }
+
+    [Fact]
+    public void Filter_ImageEntriesMatchImageLabelOnly()
+    {
+        var history = new ClipboardHistory();
+        history.Add("some image of a cat"); // text mentioning the label
+        history.AddImage(new byte[] { 1 }, "img");
+
+        var hits = history.Filter("image");
+        Assert.Equal(2, hits.Count); // the text entry + the image entry
+
+        var rus = history.Filter("изображ");
+        var only = Assert.Single(rus);
+        Assert.Equal(ClipboardEntryKind.Image, only.Kind);
+
+        // Live-typing prefixes match from the first characters (review fix).
+        var rusPrefix = Assert.Single(history.Filter("изоб"));
+        Assert.Equal(ClipboardEntryKind.Image, rusPrefix.Kind);
+        Assert.Equal(2, history.Filter("ima").Count); // text hit + image label prefix
+        Assert.Contains(history.Filter("my image cat"), e => e.Kind == ClipboardEntryKind.Image);
+    }
 }
 
 public class SettingsTests

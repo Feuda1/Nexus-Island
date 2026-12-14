@@ -605,6 +605,8 @@ public partial class MainWindow : Window
         }
     }
 
+    private uint _lastTextSequence;
+
     private void OnClipboardTick(object? sender, EventArgs e)
     {
         if (!_settings.ClipboardHistoryEnabled || _state == IslandState.Hidden) return;
@@ -612,15 +614,27 @@ public partial class MainWindow : Window
         {
             if (!Clipboard.ContainsText()) return;
             string? text = Clipboard.GetText();
+            uint sequence = ClipboardSequence.Get();
             if (_ownText is not null && text == _ownText)
             {
                 _ownText = null; // consumed by this poll only
+                _lastTextSequence = sequence; // the next tick must not re-add our own restore
                 return;
             }
 
+            // Sequence gate (CLIP-3 review): unchanged clipboard content must
+            // not re-Add every 900 ms — Add returns Moved for existing text,
+            // which used to Save/rebuild the list and wipe the user's filter
+            // mid-typing. A genuine re-copy increments the sequence and passes.
+            if (sequence != 0 && sequence == _lastTextSequence)
+            {
+                return;
+            }
+
+            _lastTextSequence = sequence;
+
             // One clipboard sequence carrying both formats = one copy: if the
             // image poll already captured this sequence, skip the text twin.
-            uint sequence = ClipboardSequence.Get();
             if (_textSuppressedForSequence && sequence == _lastClipboardSequence)
             {
                 return;
@@ -629,7 +643,14 @@ public partial class MainWindow : Window
             if (_clipboardModule.History.Add(text) is ClipboardAddResult.Added or ClipboardAddResult.Moved)
             {
                 _clipboardModule.Save();
-                if (_state == IslandState.Expanded) RefreshClipboardUi();
+                if (_state == IslandState.Expanded)
+                {
+                    // Clearing a set filter refreshes via TextChanged already.
+                    if (!ResetClipboardFilterIfSet())
+                    {
+                        RefreshClipboardUi();
+                    }
+                }
             }
         }
         catch
@@ -693,7 +714,13 @@ public partial class MainWindow : Window
             if (_clipboardModule.History.AddImage(png, hash) is ClipboardAddResult.Added or ClipboardAddResult.Moved)
             {
                 _clipboardModule.Save();
-                if (_state == IslandState.Expanded) RefreshClipboardUi();
+                if (_state == IslandState.Expanded)
+                {
+                    if (!ResetClipboardFilterIfSet())
+                    {
+                        RefreshClipboardUi();
+                    }
+                }
             }
         }
         catch
@@ -1567,15 +1594,57 @@ public partial class MainWindow : Window
 
     // ---------------------------------------------------------------- clipboard
 
+    private int _clipboardShown = 8;
+
+    private void ClipboardFilter_TextChanged(object sender, TextChangedEventArgs e)
+    {
+        _clipboardShown = 8; // a new query starts from the first page
+        RefreshClipboardUi();
+    }
+
+    private void ClipboardMore_Click(object sender, RoutedEventArgs e)
+    {
+        _clipboardShown += 8;
+        RefreshClipboardUi();
+    }
+
+    /// <summary>A fresh copy should be visible at once: a stale filter must not
+    /// hide the very entry just captured. Returns true when a filter was
+    /// actually cleared (TextChanged then already reset pagination + refreshed,
+    /// so callers must not refresh again); with no filter active nothing is
+    /// touched, so an expanded page survives repeated poll ticks.</summary>
+    private bool ResetClipboardFilterIfSet()
+    {
+        if (!string.IsNullOrWhiteSpace(ClipboardFilterBox?.Text))
+        {
+            ClipboardFilterBox.Text = string.Empty; // fires TextChanged -> page reset + refresh
+            return true;
+        }
+
+        return false;
+    }
+
     private void RefreshClipboardUi()
     {
         ClipboardList.Children.Clear();
-        var entries = _clipboardModule.History.Entries;
+        var history = _clipboardModule.History;
+        string query = ClipboardFilterBox?.Text ?? string.Empty;
+        var entries = history.Filter(query);
         ClipboardEmpty.Visibility = entries.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        ClipboardEmpty.Text = history.Entries.Count == 0
+            ? "История пуста. Скопируйте текст или изображение — оно появится здесь."
+            : "Ничего не найдено по запросу.";
 
-        foreach (var entry in entries.Take(8))
+        int rendered = Math.Min(entries.Count, _clipboardShown);
+        foreach (var entry in entries.Take(rendered))
         {
             ClipboardList.Children.Add(BuildClipboardRow(entry));
+        }
+
+        ClipboardMoreButton.Visibility = entries.Count > rendered ? Visibility.Visible : Visibility.Collapsed;
+        if (entries.Count > rendered)
+        {
+            ClipboardMoreButton.Content = $"Показать ещё ({entries.Count - rendered})";
         }
     }
 

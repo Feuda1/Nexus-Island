@@ -100,6 +100,34 @@ public sealed class ClipboardHistory
         return ClipboardAddResult.Added;
     }
 
+    /// <summary>
+    /// Entries matching a search query (CLIP-3): case-insensitive substring of
+    /// the text for text entries; image entries match the "image"/"изображ"
+    /// label (they have no text). Null/blank query returns every entry.
+    /// Order (newest first) is preserved; history itself is not mutated.
+    /// </summary>
+    public IReadOnlyList<ClipboardEntry> Filter(string? query)
+    {
+        if (string.IsNullOrWhiteSpace(query))
+        {
+            return _entries.ToList();
+        }
+
+        string needle = query.Trim();
+        return _entries.Where(entry => entry.Kind == ClipboardEntryKind.Image
+            ? ImageLabelMatches(needle)
+            : entry.Text.Contains(needle, StringComparison.OrdinalIgnoreCase)).ToList();
+    }
+
+    /// <summary>Bidirectional label match so live typing works from the first
+    /// character ("изоб", "ima") and a full phrase containing the label
+    /// ("my image cat") also matches.</summary>
+    private static bool ImageLabelMatches(string needle) =>
+        "image".Contains(needle, StringComparison.OrdinalIgnoreCase)
+        || "изображение".Contains(needle, StringComparison.OrdinalIgnoreCase)
+        || needle.Contains("image", StringComparison.OrdinalIgnoreCase)
+        || needle.Contains("изображ", StringComparison.OrdinalIgnoreCase);
+
     public void TogglePin(Guid id)
     {
         var entry = _entries.FirstOrDefault(e => e.Id == id);
