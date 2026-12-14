@@ -49,6 +49,9 @@ public sealed class IslandSettings
     /// <summary>Update channel (UPD-1): which manifest.json the updater follows.</summary>
     public UpdateChannel UpdateChannel { get; set; } = UpdateChannel.Stable;
 
+    /// <summary>Auto-restart crashed isolated modules with backoff (MOD-3). Default on.</summary>
+    public bool AutoRestartIsolatedModules { get; set; } = true;
+
     /// <summary>Returns a copy with every value forced into its valid range.</summary>
     public IslandSettings Sanitized()
     {
@@ -73,6 +76,7 @@ public sealed class IslandSettings
             AiBaseUrl = SanitizedAiBaseUrl(),
             AiModel = string.IsNullOrWhiteSpace(AiModel) ? AiChatConfig.DefaultModel : AiModel.Trim(),
             UpdateChannel = Enum.IsDefined(UpdateChannel) ? UpdateChannel : UpdateChannel.Stable,
+            AutoRestartIsolatedModules = AutoRestartIsolatedModules,
         };
     }
 

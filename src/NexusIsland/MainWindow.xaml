@@ -476,7 +476,10 @@
                                 </StackPanel>
                                 <TextBlock x:Name="UpdStatus" Style="{StaticResource Text.Caption}" Margin="0,6,0,0" TextWrapping="Wrap" Text="" />
 
-                                <TextBlock Text="Изолированные модули" Style="{StaticResource Text.Secondary}" Margin="0,14,0,4" />
+                                <CheckBox x:Name="AutoRestartCheckBox" Content="Автоперезапуск модулей при падении"
+                                          Foreground="{DynamicResource TextPrimaryBrush}" Click="AutoRestartCheckBox_Click"
+                                          Margin="0,14,0,6" />
+                                <TextBlock Text="Изолированные модули" Style="{StaticResource Text.Secondary}" Margin="0,0,0,4" />
                                 <StackPanel x:Name="IsolatedModulesList" />
                                 <TextBlock x:Name="IsolatedModulesEmpty" Style="{StaticResource Text.Caption}"
                                            Text="Нет модулей в %APPDATA%\NexusIsland\modules" TextWrapping="Wrap" />

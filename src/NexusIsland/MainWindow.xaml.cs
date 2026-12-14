@@ -1455,6 +1455,8 @@ public partial class MainWindow : Window
             AutoStartCheckBox.IsChecked = _settings.AutoStart;
             ClipboardCheckBox.IsChecked = _settings.ClipboardHistoryEnabled;
             FullscreenCheckBox.IsChecked = _settings.HideOnFullscreen;
+            AutoRestartCheckBox.IsChecked = _settings.AutoRestartIsolatedModules;
+            _isolatedHost.AutoRestartEnabled = _settings.AutoRestartIsolatedModules;
             CpuThresholdSlider.Value = _settings.CpuWarningThreshold;
             CpuThresholdLabel.Text = _settings.CpuWarningThreshold <= 0 ? "выкл" : $"{_settings.CpuWarningThreshold:0}%";
             AiBaseUrlBox.Text = _settings.AiBaseUrl;
@@ -1744,6 +1746,14 @@ public partial class MainWindow : Window
     {
         if (_loadingSettings) return;
         SetDoNotDisturb(DndCheckBox.IsChecked == true);
+    }
+
+    private void AutoRestartCheckBox_Click(object sender, RoutedEventArgs e)
+    {
+        if (_loadingSettings) return;
+        _settings.AutoRestartIsolatedModules = AutoRestartCheckBox.IsChecked == true;
+        _isolatedHost.AutoRestartEnabled = _settings.AutoRestartIsolatedModules;
+        SaveSettings();
     }
 
     private void FullscreenCheckBox_Click(object sender, RoutedEventArgs e)

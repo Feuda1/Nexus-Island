@@ -54,6 +54,10 @@ $runner = Get-Process -Name "Nexus.ModuleRunner" -ErrorAction SilentlyContinue |
 Write-Host "$(if ($runner) { 'PASS' } else { 'FAIL' }) runner process alive (pid=$($runner.Id))"
 if (-not $runner) { $allOk = $false }
 
+$jobLogged = (New-LogLines) -match "job limits applied"
+Write-Host "$(if ($jobLogged) { 'PASS' } else { 'FAIL' }) job object memory limit applied to runner"
+if (-not $jobLogged) { $allOk = $false }
+
 if ($runner) {
     Stop-Process -Id $runner.Id -Force -ErrorAction SilentlyContinue
     Write-Host "killed runner pid=$($runner.Id)"
@@ -67,6 +71,19 @@ if (-not $islandAlive) { $allOk = $false }
 $failedLogged = (New-LogLines) -match "sample-clock exited unexpectedly"
 Write-Host "$(if ($failedLogged) { 'PASS' } else { 'FAIL' }) crash logged as isolated failure"
 if (-not $failedLogged) { $allOk = $false }
+
+# MOD-3: the host must auto-restart the crashed module (backoff 1s, budget 3):
+# a second "ready" line and a live runner process must appear shortly after.
+$restarted = $false
+for ($i = 0; $i -lt 20 -and -not $restarted; $i++) {
+    Start-Sleep -Seconds 1
+    $readyCount = ((New-LogLines) -match "isolated module sample-clock ready").Count
+    if ($readyCount -ge 2 -and (Get-Process -Name "Nexus.ModuleRunner" -ErrorAction SilentlyContinue)) {
+        $restarted = $true
+    }
+}
+Write-Host "$(if ($restarted) { 'PASS' } else { 'FAIL' }) module auto-restarted after crash"
+if (-not $restarted) { $allOk = $false }
 
 # Cleanup: stop island, remove staging, restore previous staging if any.
 Get-Process NexusIsland -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
