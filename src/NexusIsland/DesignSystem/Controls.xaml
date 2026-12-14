@@ -143,6 +143,54 @@
         </Setter>
     </Style>
 
+    <!-- ============ Slim overlay scrollbar (6px, no arrows, transparent track) ============
+         The default WPF ScrollBar is ~17px with arrow buttons — it dominated the panel.
+         This style: vertical only in practice, hidden arrows, rounded thumb. -->
+    <Style x:Key="NexusScrollBar" TargetType="ScrollBar">
+        <Setter Property="Width" Value="6" />
+        <Setter Property="MinWidth" Value="6" />
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="BorderThickness" Value="0" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="ScrollBar">
+                    <Grid Background="Transparent">
+                        <Track x:Name="PART_Track" IsDirectionReversed="True">
+                            <Track.DecreaseRepeatButton>
+                                <RepeatButton Command="ScrollBar.PageUpCommand" Focusable="False" Opacity="0" />
+                            </Track.DecreaseRepeatButton>
+                            <Track.IncreaseRepeatButton>
+                                <RepeatButton Command="ScrollBar.PageDownCommand" Focusable="False" Opacity="0" />
+                            </Track.IncreaseRepeatButton>
+                            <Track.Thumb>
+                                <Thumb Focusable="False">
+                                    <Thumb.Template>
+                                        <ControlTemplate TargetType="Thumb">
+                                            <Border x:Name="ThumbBorder" CornerRadius="3"
+                                                    Background="{DynamicResource TrackBgBrush}" Margin="1,0" />
+                                            <ControlTemplate.Triggers>
+                                                <Trigger Property="IsMouseOver" Value="True">
+                                                    <Setter TargetName="ThumbBorder" Property="Background"
+                                                            Value="{DynamicResource TextTertiaryBrush}" />
+                                                </Trigger>
+                                                <Trigger Property="IsDragging" Value="True">
+                                                    <Setter TargetName="ThumbBorder" Property="Background"
+                                                            Value="{DynamicResource AccentBrush}" />
+                                                </Trigger>
+                                            </ControlTemplate.Triggers>
+                                        </ControlTemplate>
+                                    </Thumb.Template>
+                                </Thumb>
+                            </Track.Thumb>
+                        </Track>
+                    </Grid>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <Style TargetType="ScrollBar" BasedOn="{StaticResource NexusScrollBar}" />
+
     <!-- ============ Icon geometries (16x16 viewbox, stroke style) ============ -->
     <StreamGeometry x:Key="Icon.Play">M4,2.5 L13.5,8 L4,13.5 Z</StreamGeometry>
     <StreamGeometry x:Key="Icon.Pause">M4,2.5 H7 V13.5 H4 Z M9,2.5 H12 V13.5 H9 Z</StreamGeometry>

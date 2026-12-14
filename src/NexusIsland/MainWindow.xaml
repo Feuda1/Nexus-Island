@@ -121,8 +121,8 @@
                     </Button>
                 </Grid>
 
-                <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" Margin="6,0,6,10"
-                              PreviewMouseWheel="ScrollViewer_PreviewMouseWheel">
+                <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
+                              Margin="6,0,6,10" PreviewMouseWheel="ScrollViewer_PreviewMouseWheel">
                     <StackPanel Margin="6,2,6,0">
 
                         <!-- Now Playing -->
