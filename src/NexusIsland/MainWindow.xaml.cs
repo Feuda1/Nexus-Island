@@ -1142,9 +1142,12 @@ public partial class MainWindow : Window
                     ? "Бэклог пуст"
                     : $"В бэклоге открыто: {snapshot.Backlog.OpenItems.Count} · " +
                       string.Join(", ", snapshot.Backlog.OpenItems.Take(6).Select(i => i.Id));
-                DevBranch.Text = string.IsNullOrWhiteSpace(snapshot.Branch)
-                    ? "Ветка: —"
-                    : $"Ветка: {snapshot.Branch}";
+                DevBranch.Text = (string.IsNullOrWhiteSpace(snapshot.Branch)
+                        ? "Ветка: —"
+                        : $"Ветка: {snapshot.Branch}")
+                    + (snapshot.DirtyCount > 0
+                        ? $" · изменений: {snapshot.DirtyCount}"
+                        : snapshot.DirtyCount == 0 ? " · чисто" : string.Empty);
                 DevCommits.Text = snapshot.Commits.Count == 0
                     ? "Коммиты: —"
                     : string.Join("\n", snapshot.Commits.Take(4).Select(c => $"{c.Hash} {c.Subject} ({c.RelativeDate})"));

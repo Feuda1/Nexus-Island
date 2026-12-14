@@ -109,6 +109,30 @@ public static class DevProjectParser
         return branch;
     }
 
+    /// <summary>
+    /// Counts entries in `git status --porcelain` output (DEV-3): one changed
+    /// path per line. Null/empty output (clean tree or failed command) counts
+    /// as 0 here — the caller distinguishes "unknown" (null output) itself.
+    /// </summary>
+    public static int CountDirtyEntries(string? porcelainOutput)
+    {
+        if (string.IsNullOrWhiteSpace(porcelainOutput))
+        {
+            return 0;
+        }
+
+        int count = 0;
+        foreach (string rawLine in porcelainOutput.Split('\n'))
+        {
+            if (!string.IsNullOrWhiteSpace(rawLine))
+            {
+                count++;
+            }
+        }
+
+        return count;
+    }
+
     /// <summary>Parses `git log --format=%h%x09%s%x09%cr` lines (tab-separated).</summary>
     public static IReadOnlyList<DevCommit> ParseGitLog(string? output, int max = 8)
     {

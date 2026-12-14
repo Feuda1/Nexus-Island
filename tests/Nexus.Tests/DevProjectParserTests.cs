@@ -110,4 +110,16 @@ public class DevProjectParserTests
         Assert.Equal("HEAD", DevProjectParser.ParseBranch("HEAD\n"));
         Assert.Null(DevProjectParser.ParseBranch("HEAD\n", detachedHeadIsBranch: false));
     }
+
+    [Theory]
+    [InlineData(null, 0)]
+    [InlineData("", 0)]
+    [InlineData("   \n\n", 0)]
+    [InlineData(" M src/a.cs\n", 1)]
+    [InlineData(" M src/a.cs\r\n?? artifacts/x.png\r\nM  staged.cs\n", 3)]
+    [InlineData("?? one\n?? two\n?? three\n?? four\n", 4)]
+    public void CountDirtyEntries_CountsNonBlankLines(string? output, int expected)
+    {
+        Assert.Equal(expected, DevProjectParser.CountDirtyEntries(output));
+    }
 }

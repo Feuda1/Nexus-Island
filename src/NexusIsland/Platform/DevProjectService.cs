@@ -20,7 +20,8 @@ internal sealed class DevProjectService
         DevProjectState State,
         DevBacklogInfo Backlog,
         IReadOnlyList<DevCommit> Commits,
-        string? Branch = null);
+        string? Branch = null,
+        int DirtyCount = -1); // -1 = unknown (git unavailable), 0 = clean tree
 
     public static string? FindRepoRoot()
     {
@@ -58,9 +59,25 @@ internal sealed class DevProjectService
 
         var state = DevProjectParser.ParseState(ReadOrNull(Path.Combine(root, "PROJECT_STATE.md")));
         var backlog = DevProjectParser.ParseBacklog(ReadOrNull(Path.Combine(root, "BACKLOG.md")));
-        var commits = ReadGitLog(root);
-        var branch = ReadGitBranch(root);
-        return new DevSnapshot(root, state, backlog, commits, branch);
+
+        // The three git calls are independent: run them concurrently so one
+        // hung git costs one 3s budget, not three stacked (review fix).
+        var commitsTask = Task.Run(() => ReadGitLog(root));
+        var branchTask = Task.Run(() => ReadGitBranch(root));
+        var dirtyTask = Task.Run(() => ReadGitDirtyCount(root));
+        try
+        {
+            Task.WaitAll(commitsTask, branchTask, dirtyTask);
+        }
+        catch (Exception ex)
+        {
+            FileLogger.Write($"dev panel: git refresh failed: {ex.Message}");
+        }
+
+        return new DevSnapshot(root, state, backlog,
+            commitsTask.IsCompletedSuccessfully ? commitsTask.Result : Array.Empty<DevCommit>(),
+            branchTask.IsCompletedSuccessfully ? branchTask.Result : null,
+            dirtyTask.IsCompletedSuccessfully ? dirtyTask.Result : -1);
     }
 
     private static string? ReadOrNull(string path)
@@ -86,6 +103,16 @@ internal sealed class DevProjectService
     {
         string? output = RunGitReadOnly(root, "rev-parse", "--abbrev-ref", "HEAD");
         return DevProjectParser.ParseBranch(output);
+    }
+
+    /// <summary>Uncommitted-change count via `git status --porcelain` (DEV-3);
+    /// -1 when git is unavailable so the UI can stay silent instead of claiming clean.
+    /// --untracked-files=normal pins the semantics against a user gitconfig
+    /// (status.showUntrackedFiles=no would otherwise fabricate a clean tree).</summary>
+    private static int ReadGitDirtyCount(string root)
+    {
+        string? output = RunGitReadOnly(root, "status", "--porcelain", "--untracked-files=normal");
+        return output is null ? -1 : DevProjectParser.CountDirtyEntries(output);
     }
 
     /// <summary>Runs one read-only git command with the panel's 3s budget.
