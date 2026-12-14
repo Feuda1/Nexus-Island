@@ -50,6 +50,7 @@ public partial class MainWindow : Window
     private readonly ModuleRegistry _registry = new();
 
     private IslandState _state = IslandState.Idle;
+    private IReadOnlyList<string> _failedHotkeys = Array.Empty<string>();
     private IslandState _stateBeforeNotification = IslandState.Idle;
     private bool _hiddenByFullscreen;
     private bool _loadingSettings;
@@ -105,7 +106,11 @@ public partial class MainWindow : Window
         if (source is not null)
         {
             source.AddHook(WndProcHook);
-            Win32.RegisterGlobalHotKeys(source.Handle);
+            _failedHotkeys = Win32.RegisterGlobalHotKeys(source.Handle);
+            if (_failedHotkeys.Count > 0)
+            {
+                FileLogger.Write($"hotkeys busy (taken by another app?): {string.Join(", ", _failedHotkeys)}");
+            }
         }
 
         Win32.ApplyIslandStyle(this);
@@ -623,9 +628,22 @@ public partial class MainWindow : Window
 
     // ---------------------------------------------------------------- volume
 
+    private int _volumeReadAttempts;
+
     private void RefreshVolumeUi()
     {
         double? volume = AudioVolume.GetScalar();
+        if (volume is null && _volumeReadAttempts < 2)
+        {
+            // Endpoint can be briefly unavailable (device switch); retry shortly.
+            _volumeReadAttempts++;
+            var retry = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(400) };
+            retry.Tick += (_, _) => { retry.Stop(); RefreshVolumeUi(); };
+            retry.Start();
+            return;
+        }
+
+        _volumeReadAttempts = 0;
         bool? muted = AudioVolume.GetMute();
         _settingVolume = true;
         try
@@ -940,7 +958,10 @@ public partial class MainWindow : Window
             string monitorText = monitors.Count > 0
                 ? $"Монитор: {Math.Clamp(_settings.MonitorIndex, 0, monitors.Count - 1) + 1} из {monitors.Count}"
                 : "Монитор: основной";
-            SettingsMeta.Text = $"{monitorText} · v0.1.0 · Модулей: {_registry.Modules.Count} (падает изолированно)";
+            string hotkeyText = _failedHotkeys.Count == 0
+                ? "Хоткеи: OK"
+                : $"Хоткеи заняты: {string.Join(", ", _failedHotkeys)}";
+            SettingsMeta.Text = $"{monitorText} · {hotkeyText} · v0.1.0 · Модулей: {_registry.Modules.Count} (падает изолированно)";
         }
         catch
         {

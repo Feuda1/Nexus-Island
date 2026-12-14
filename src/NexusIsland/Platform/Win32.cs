@@ -40,12 +40,15 @@ internal static class Win32
     // it also fires for presentation mode / media playback, which must not hide the island.
     private const int QUNS_RUNNING_D3D_FULL_SCREEN = 5;
 
-    public static void RegisterGlobalHotKeys(IntPtr hwnd)
+    /// <summary>Names of hotkeys that failed to register (e.g. taken by another app), for UI/log.</summary>
+    public static IReadOnlyList<string> RegisterGlobalHotKeys(IntPtr hwnd)
     {
         uint modifiers = MOD_CONTROL | MOD_ALT | MOD_NOREPEAT;
-        RegisterHotKey(hwnd, HOTKEY_TOGGLE, modifiers, 0x4E); // N
-        RegisterHotKey(hwnd, HOTKEY_EXPAND, modifiers, 0x20); // Space
-        RegisterHotKey(hwnd, HOTKEY_HIDE, modifiers, 0x48);    // H
+        var failed = new List<string>();
+        if (!RegisterHotKey(hwnd, HOTKEY_TOGGLE, modifiers, 0x4E)) failed.Add("Ctrl+Alt+N");   // N
+        if (!RegisterHotKey(hwnd, HOTKEY_EXPAND, modifiers, 0x20)) failed.Add("Ctrl+Alt+Space"); // Space
+        if (!RegisterHotKey(hwnd, HOTKEY_HIDE, modifiers, 0x48)) failed.Add("Ctrl+Alt+H");    // H
+        return failed;
     }
 
     public static void UnregisterGlobalHotKeys(IntPtr hwnd)

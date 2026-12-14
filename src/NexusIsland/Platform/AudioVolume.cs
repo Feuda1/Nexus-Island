@@ -6,7 +6,7 @@ namespace NexusIsland.Platform;
 internal static class AudioVolume
 {
     private static readonly Guid CLSID_MMDeviceEnumerator = new("BCDE0395-E52F-467C-8E3D-C4579291692E");
-    private static readonly Guid IID_IMMDeviceEnumerator = new("A95664D2-9614-4F35-A746-69443E67F50E");
+    private static readonly Guid IID_IMMDeviceEnumerator = new("A95664D2-9614-4F35-A746-DE8DB63617E6");
     private static readonly Guid IID_IAudioEndpointVolume = new("5CDF2C82-841E-4546-9722-0CF74078229A");
     private const int eRender = 0;
     private const int eMultimedia = 1;
@@ -20,7 +20,7 @@ internal static class AudioVolume
         [PreserveSig] int GetState(out int state);
     }
 
-    [ComImport, Guid("A95664D2-9614-4F35-A746-69443E67F50E"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    [ComImport, Guid("A95664D2-9614-4F35-A746-DE8DB63617E6"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
     private interface IMMDeviceEnumerator
     {
         [PreserveSig] int EnumAudioEndpoints(int dataFlow, int stateMask, out IntPtr devices);
@@ -50,33 +50,75 @@ internal static class AudioVolume
         try
         {
             var enumeratorType = Type.GetTypeFromCLSID(CLSID_MMDeviceEnumerator);
-            if (enumeratorType is null) return null;
+            if (enumeratorType is null)
+            {
+                FileLogger.Write("audio: MMDeviceEnumerator CLSID unavailable");
+                return null;
+            }
+
             var enumerator = (IMMDeviceEnumerator)Activator.CreateInstance(enumeratorType)!;
-            if (enumerator.GetDefaultAudioEndpoint(eRender, eMultimedia, out var device) != 0 || device is null)
+
+            // Try Multimedia role first, then Console — some setups only answer one of them.
+            foreach (int role in new[] { eMultimedia, 0 /* eConsole */ })
             {
-                return null;
+                int hr = enumerator.GetDefaultAudioEndpoint(eRender, role, out var device);
+                if (hr != 0 || device is null)
+                {
+                    FileLogger.Write($"audio: GetDefaultAudioEndpoint(role={role}) hr=0x{hr:X8}");
+                    continue;
+                }
+
+                object? iface = null;
+                hr = device.Activate(IID_IAudioEndpointVolume, 23 /*CLSCTX_ALL*/, IntPtr.Zero, out iface);
+                if (hr != 0 || iface is null)
+                {
+                    FileLogger.Write($"audio: device Activate endpoint volume hr=0x{hr:X8}");
+                    continue;
+                }
+
+                return (IAudioEndpointVolume)iface;
             }
 
-            object? iface = null;
-            if (device.Activate(IID_IAudioEndpointVolume, 23 /*CLSCTX_ALL*/, IntPtr.Zero, out iface) != 0)
-            {
-                return null;
-            }
-
-            return (IAudioEndpointVolume)iface!;
+            return null;
         }
-        catch
+        catch (Exception ex)
         {
+            FileLogger.Write($"audio: endpoint resolution threw: {ex.Message}");
             return null;
         }
     }
+
+    /// <summary>dB range reported by typical endpoints (e.g. -65.25..0).</summary>
+    private const float MinDb = -65.25f;
+
+    private static double DbToScalar(float db) => Math.Clamp(Math.Pow(10, db / 20.0), 0, 1);
+    private static float ScalarToDb(double scalar) =>
+        scalar <= 0.0001 ? MinDb : Math.Max(MinDb, (float)(20 * Math.Log10(scalar)));
 
     /// <returns>Volume 0..1, or null when the endpoint is unavailable.</returns>
     public static double? GetScalar()
     {
         var endpoint = GetEndpoint();
-        if (endpoint is null) return null;
-        return endpoint.GetMasterVolumeLevelScalar(out float level) == 0 ? Math.Clamp(level, 0, 1) : null;
+        if (endpoint is null)
+        {
+            FileLogger.Write("audio: no default render endpoint");
+            return null;
+        }
+
+        if (endpoint.GetMasterVolumeLevelScalar(out float level) == 0)
+        {
+            return Math.Clamp(level, 0, 1);
+        }
+
+        // Fallback: some drivers/endpoints fail the scalar query but answer dB fine.
+        if (endpoint.GetMasterVolumeLevel(out float db) == 0)
+        {
+            FileLogger.Write($"audio: scalar read failed, using dB fallback ({db:0.0} dB)");
+            return DbToScalar(db);
+        }
+
+        FileLogger.Write("audio: both scalar and dB volume reads failed");
+        return null;
     }
 
     public static bool? GetMute()
@@ -89,7 +131,14 @@ internal static class AudioVolume
     public static void SetScalar(double value)
     {
         var endpoint = GetEndpoint();
-        endpoint?.SetMasterVolumeLevelScalar((float)Math.Clamp(value, 0, 1), Guid.Empty);
+        if (endpoint is null) return;
+        double clamped = Math.Clamp(value, 0, 1);
+        int hr = endpoint.SetMasterVolumeLevelScalar((float)clamped, Guid.Empty);
+        if (hr != 0)
+        {
+            // Fallback via dB (also covers scalar-set failures on some drivers).
+            endpoint.SetMasterVolumeLevel(ScalarToDb(clamped), Guid.Empty);
+        }
     }
 
     public static void SetMute(bool mute)

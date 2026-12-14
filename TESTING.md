@@ -26,7 +26,13 @@ powershell -ExecutionPolicy Bypass -File scripts/screenshot.ps1
 
 Запускает Release-сборку (если процесс не поднят), снимает Idle и Expanded в `artifacts/idle.png`, `artifacts/expanded.png`, останавливает процесс. Значимые версии копировать с версией, например `artifacts/screenshot-v0.1.0-expanded.png`.
 
-Скрипт кликает капсулу синтетической мышью. В тестовой сессии агента клик может не дойти (см. KNOWN_ISSUES KI-1) — тогда проверить rect окна (`scripts/diagnose4.ps1` удалён после отладки; при необходимости восстановить из git-истории) или вручную.
+## Smoke-check взаимодействия
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts/dev-check.ps1
+```
+
+Проверяет hover (240→340), клик-раскрытие (430×600), путь хоткея `Ctrl+Alt+N` через `WM_HOTKEY` (hide/show) и сохраняет `artifacts/devcheck-expanded.png`. Код выхода ≠ 0 при провале любого шага. Реальные клавиши на машине пользователя — отдельно (KI-1).
 
 ## Ручной чеклист на релиз
 
