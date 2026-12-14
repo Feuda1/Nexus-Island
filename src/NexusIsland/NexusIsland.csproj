@@ -22,6 +22,19 @@
     <Using Remove="System.Drawing" />
     <PackageReference Include="Microsoft.Data.Sqlite" Version="8.0.10" />
     <ProjectReference Include="..\Nexus.Core\Nexus.Core.csproj" />
+    <!-- MOD-1: ship the isolated-module runner beside the island exe.
+         ReferenceOutputAssembly=false: we copy its output files, not a compile reference. -->
+    <ProjectReference Include="..\Nexus.ModuleRunner\Nexus.ModuleRunner.csproj" ReferenceOutputAssembly="false" />
     <InternalsVisibleTo Include="Nexus.Tests" />
   </ItemGroup>
+  <!-- Copy the module runner output set next to NexusIsland.exe so ordinary
+       builds work outside the dev-check flow (MOD-1 review #1). -->
+  <Target Name="CopyModuleRunner" AfterTargets="Build">
+    <ItemGroup>
+      <ModuleRunnerFiles Include="$(MSBuildThisFileDirectory)..\Nexus.ModuleRunner\bin\$(Configuration)\net8.0\Nexus.ModuleRunner.*" />
+      <ModuleRunnerFiles Include="$(MSBuildThisFileDirectory)..\Nexus.ModuleRunner\bin\$(Configuration)\net8.0\Nexus.Core.dll" />
+      <ModuleRunnerFiles Include="$(MSBuildThisFileDirectory)..\Nexus.ModuleRunner\bin\$(Configuration)\net8.0\*.runtimeconfig.json" />
+    </ItemGroup>
+    <Copy SourceFiles="@(ModuleRunnerFiles)" DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" />
+  </Target>
 </Project>

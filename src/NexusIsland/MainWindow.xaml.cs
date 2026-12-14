@@ -185,9 +185,18 @@ public partial class MainWindow : Window
             source.RemoveHook(WndProcHook);
         }
 
-        _settingsStore.Save(_settings);
-        _clipboardModule.Save();
-        _isolatedHost.StopAll();
+        try
+        {
+            _settingsStore.Save(_settings);
+            _clipboardModule.Save();
+        }
+        finally
+        {
+            // Stop isolated children even if a save above throws (review #6);
+            // hung runners would otherwise orphan.
+            _isolatedHost.StopAll();
+        }
+
         _registry.ShutdownAll();
         SystemEventsPowerUnsubscribe();
     }

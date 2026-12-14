@@ -160,7 +160,10 @@ internal sealed class IsolatedModuleHost : IDisposable
 
             var readyTcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             lock (_gate) { running.PendingReady = readyTcs; }
-            await SendAsync(process, new ModuleMessage { Cmd = ModuleProtocol.CmdInit, Id = manifest.Id });
+            if (!await SendAsync(process, new ModuleMessage { Cmd = ModuleProtocol.CmdInit, Id = manifest.Id }))
+            {
+                throw new InvalidOperationException("child stdin broken before init");
+            }
             bool ready = await Task.WhenAny(readyTcs.Task, Task.Delay(TimeSpan.FromSeconds(5))) == readyTcs.Task
                          && await readyTcs.Task;
 
@@ -179,13 +182,15 @@ internal sealed class IsolatedModuleHost : IDisposable
             var record = new IsolatedModuleRecord(manifest, ModuleStatus.Failed, ex.Message);
             ReplaceRecord(record);
             FileLogger.Write($"isolated module {manifest.Id} failed: {ex.Message}");
-            ModuleFailed?.Invoke(record);
             try
             {
+                // Cleanup BEFORE raising: a throwing subscriber must not skip teardown.
                 if (registered) KillTree(manifest);
                 else process?.Dispose(); // never registered: dispose directly, no leak
             }
             catch { /* already gone */ }
+
+            ModuleFailed?.Invoke(record);
         }
     }
 
@@ -233,6 +238,7 @@ internal sealed class IsolatedModuleHost : IDisposable
             running.Manifest, ModuleStatus.Failed, $"process exited (code {exitCode})");
         ReplaceRecord(record);
         FileLogger.Write($"isolated module {running.Manifest.Id} exited unexpectedly (code {exitCode})");
+        try { running.Process.Dispose(); } catch { /* race with StopAll dispose */ }
         ModuleFailed?.Invoke(record);
     }
 
@@ -249,17 +255,31 @@ internal sealed class IsolatedModuleHost : IDisposable
             running.PendingPong = pong;
         }
 
-        try
+        bool sent = await SendAsync(running.Process, new ModuleMessage { Cmd = ModuleProtocol.CmdPing, Id = moduleId });
+        if (!sent)
         {
-            await SendAsync(running.Process, new ModuleMessage { Cmd = ModuleProtocol.CmdPing, Id = moduleId });
-        }
-        catch (Exception ex)
-        {
-            FileLogger.Write($"isolated[{moduleId}] ping send failed: {ex.Message}");
+            lock (_gate)
+            {
+                if (ReferenceEquals(running.PendingPong, pong)) running.PendingPong = null;
+            }
+
+            FileLogger.Write($"isolated[{moduleId}] ping send failed (child gone)");
             return null;
         }
+
         var winner = await Task.WhenAny(pong.Task, Task.Delay(timeout ?? TimeSpan.FromSeconds(3)));
-        return winner == pong.Task ? await pong.Task : null;
+        if (winner != pong.Task)
+        {
+            lock (_gate)
+            {
+                // Compare-and-clear: a late pong must not complete a future ping.
+                if (ReferenceEquals(running.PendingPong, pong)) running.PendingPong = null;
+            }
+
+            return null;
+        }
+
+        return await pong.Task;
     }
 
     public void StopAll()
@@ -324,11 +344,20 @@ internal sealed class IsolatedModuleHost : IDisposable
         }
     }
 
-    private static async Task SendAsync(Process process, ModuleMessage message)
+    /// <returns>false when the child is gone/broken pipe (TOCTOU-safe).</returns>
+    private static async Task<bool> SendAsync(Process process, ModuleMessage message)
     {
-        if (process.HasExited) return;
-        await process.StandardInput.WriteLineAsync(ModuleMessageJson.Serialize(message));
-        await process.StandardInput.FlushAsync();
+        try
+        {
+            if (process.HasExited) return false;
+            await process.StandardInput.WriteLineAsync(ModuleMessageJson.Serialize(message));
+            await process.StandardInput.FlushAsync();
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or ObjectDisposedException or InvalidOperationException)
+        {
+            return false;
+        }
     }
 
     private static void SendSync(Process process, ModuleMessage message)
