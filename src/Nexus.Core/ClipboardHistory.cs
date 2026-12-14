@@ -1,10 +1,35 @@
 namespace Nexus.Core;
 
-/// <summary>One clipboard entry (text only in v1; images are planned, see BACKLOG).</summary>
+/// <summary>Format of a clipboard entry.</summary>
+public enum ClipboardEntryKind
+{
+    Text,
+    Image,
+}
+
+/// <summary>Outcome of adding to clipboard history (shell persists on Added/Moved).</summary>
+public enum ClipboardAddResult
+{
+    Added,
+    Moved,
+    Unchanged,
+    Rejected,
+}
+
+/// <summary>
+/// One clipboard entry. Text entries carry <see cref="Text"/>; image entries
+/// carry PNG bytes in <see cref="ImagePng"/> and a content hash for dedup.
+/// </summary>
 public sealed class ClipboardEntry
 {
     public Guid Id { get; init; } = Guid.NewGuid();
+    public ClipboardEntryKind Kind { get; set; } = ClipboardEntryKind.Text;
     public string Text { get; set; } = string.Empty;
+    public byte[]? ImagePng { get; set; }
+
+    /// <summary>Stable content identity for dedup (text hash or image hash), set by the shell.</summary>
+    public string? ContentHash { get; set; }
+
     public DateTimeOffset CapturedAt { get; set; } = DateTimeOffset.Now;
     public bool IsPinned { get; set; }
 }
@@ -19,31 +44,60 @@ public sealed class ClipboardHistory
 {
     public const int MaxUnpinnedEntries = 50;
     public const int MaxTextLength = 100_000;
+    public const int MaxUnpinnedImages = 20;
+    public const int MaxImageBytes = 4 * 1024 * 1024;
 
     private readonly List<ClipboardEntry> _entries = new();
 
     public IReadOnlyList<ClipboardEntry> Entries => _entries;
 
-    /// <returns>true when the history changed visibly (new or moved entry).</returns>
-    public bool Add(string? text)
+    public ClipboardAddResult Add(string? text)
     {
         if (string.IsNullOrWhiteSpace(text) || text.Length > MaxTextLength)
         {
-            return false;
+            return ClipboardAddResult.Rejected;
         }
 
-        var existing = _entries.FirstOrDefault(e => e.Text == text);
+        var existing = _entries.FirstOrDefault(e => e.Kind == ClipboardEntryKind.Text && e.Text == text);
         if (existing is not null)
         {
             _entries.Remove(existing);
             existing.CapturedAt = DateTimeOffset.Now;
             _entries.Insert(0, existing);
-            return false; // already on top or silently re-ordered
+            return ClipboardAddResult.Moved;
         }
 
         _entries.Insert(0, new ClipboardEntry { Text = text });
         Trim();
-        return true;
+        return ClipboardAddResult.Added;
+    }
+
+    public ClipboardAddResult AddImage(byte[]? png, string? contentHash)
+    {
+        if (png is null || png.Length == 0 || png.Length > MaxImageBytes
+            || string.IsNullOrWhiteSpace(contentHash))
+        {
+            return ClipboardAddResult.Rejected;
+        }
+
+        var existing = _entries.FirstOrDefault(e =>
+            e.Kind == ClipboardEntryKind.Image && e.ContentHash == contentHash);
+        if (existing is not null)
+        {
+            _entries.Remove(existing);
+            existing.CapturedAt = DateTimeOffset.Now;
+            _entries.Insert(0, existing);
+            return ClipboardAddResult.Moved;
+        }
+
+        _entries.Insert(0, new ClipboardEntry
+        {
+            Kind = ClipboardEntryKind.Image,
+            ImagePng = png,
+            ContentHash = contentHash,
+        });
+        Trim();
+        return ClipboardAddResult.Added;
     }
 
     public void TogglePin(Guid id)
@@ -72,8 +126,17 @@ public sealed class ClipboardHistory
         _entries.Clear();
         foreach (var entry in entries.OrderByDescending(e => e.CapturedAt))
         {
-            if (!string.IsNullOrWhiteSpace(entry.Text) && entry.Text.Length <= MaxTextLength
-                && _entries.All(e => e.Text != entry.Text))
+            if (entry.Kind == ClipboardEntryKind.Image)
+            {
+                if (entry.ImagePng is { Length: > 0 } png && png.Length <= MaxImageBytes
+                    && !string.IsNullOrWhiteSpace(entry.ContentHash)
+                    && _entries.All(e => e.Kind != ClipboardEntryKind.Image || e.ContentHash != entry.ContentHash))
+                {
+                    _entries.Add(entry);
+                }
+            }
+            else if (!string.IsNullOrWhiteSpace(entry.Text) && entry.Text.Length <= MaxTextLength
+                && _entries.All(e => e.Kind != ClipboardEntryKind.Text || e.Text != entry.Text))
             {
                 _entries.Add(entry);
             }
@@ -84,10 +147,16 @@ public sealed class ClipboardHistory
 
     private void Trim()
     {
-        int unpinned = _entries.Count(e => !e.IsPinned);
-        for (int i = _entries.Count - 1; i >= 0 && unpinned > MaxUnpinnedEntries; i--)
+        TrimKind(ClipboardEntryKind.Text, MaxUnpinnedEntries);
+        TrimKind(ClipboardEntryKind.Image, MaxUnpinnedImages);
+    }
+
+    private void TrimKind(ClipboardEntryKind kind, int cap)
+    {
+        int unpinned = _entries.Count(e => e.Kind == kind && !e.IsPinned);
+        for (int i = _entries.Count - 1; i >= 0 && unpinned > cap; i--)
         {
-            if (!_entries[i].IsPinned)
+            if (_entries[i].Kind == kind && !_entries[i].IsPinned)
             {
                 _entries.RemoveAt(i);
                 unpinned--;

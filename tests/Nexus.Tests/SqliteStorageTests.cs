@@ -80,6 +80,23 @@ public sealed class SqliteStorageTests : IDisposable
     }
 
     [Fact]
+    public void Upsert_UpdatesPinAndPrunesRemoved()
+    {
+        var storage = NewStorage();
+        var a = new ClipboardEntry { Text = "a" };
+        var b = new ClipboardEntry { Text = "b" };
+        Assert.True(storage.SaveClipboard(new[] { a, b }));
+
+        a.IsPinned = true;
+        Assert.True(storage.UpsertClipboard(new[] { a })); // b removed, a updated
+
+        var loaded = storage.LoadClipboard();
+        var only = Assert.Single(loaded);
+        Assert.Equal(a.Id, only.Id);
+        Assert.True(only.IsPinned);
+    }
+
+    [Fact]
     public void Notifications_RoundtripAndTrim()
     {
         var storage = NewStorage();

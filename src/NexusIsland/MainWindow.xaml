@@ -265,7 +265,7 @@
                                 </Grid>
                                 <StackPanel x:Name="ClipboardList" Margin="0,6,0,0" />
                                 <TextBlock x:Name="ClipboardEmpty" Style="{StaticResource Text.Secondary}"
-                                           Text="История пуста. Скопируйте текст — он появится здесь." TextWrapping="Wrap" />
+                                           Text="История пуста. Скопируйте текст или изображение — оно появится здесь." TextWrapping="Wrap" />
                             </StackPanel>
                         </Border>
 

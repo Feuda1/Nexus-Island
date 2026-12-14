@@ -56,8 +56,8 @@ internal sealed class ClipboardModule : IIslandModule
         History.Restore(Storage.LoadClipboard());
     }
 
-    /// <summary>Persists current history (full rewrite in a transaction).</summary>
-    public bool Save() => Storage.SaveClipboard(History.Entries);
+    /// <summary>Persists current history incrementally (upsert by Id).</summary>
+    public bool Save() => Storage.UpsertClipboard(History.Entries);
 
     // MainWindow saves explicitly during shutdown; nothing to flush here.
     public void Shutdown() { }

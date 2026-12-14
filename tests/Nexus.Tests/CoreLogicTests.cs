@@ -111,7 +111,7 @@ public class ClipboardHistoryTests
         var history = new ClipboardHistory();
         history.Add("first");
         history.Add("second");
-        Assert.False(history.Add("first")); // moved, no visible new entry
+        Assert.Equal(ClipboardAddResult.Moved, history.Add("first"));
         Assert.Equal(2, history.Entries.Count);
         Assert.Equal("first", history.Entries[0].Text);
     }
@@ -151,9 +151,49 @@ public class ClipboardHistoryTests
     public void OversizedOrEmptyText_IsIgnored()
     {
         var history = new ClipboardHistory();
-        Assert.False(history.Add(""));
-        Assert.False(history.Add(new string('x', ClipboardHistory.MaxTextLength + 1)));
+        Assert.Equal(ClipboardAddResult.Rejected, history.Add(""));
+        Assert.Equal(ClipboardAddResult.Rejected, history.Add(new string('x', ClipboardHistory.MaxTextLength + 1)));
         Assert.Empty(history.Entries);
+    }
+
+    [Fact]
+    public void Image_DedupByHashAndCapKeepsNewest()
+    {
+        var history = new ClipboardHistory();
+        Assert.Equal(ClipboardAddResult.Added, history.AddImage(new byte[] { 1, 2, 3 }, "hash-a"));
+        Assert.Equal(ClipboardAddResult.Moved, history.AddImage(new byte[] { 9, 9 }, "hash-a"));
+        Assert.Single(history.Entries);
+
+        for (int i = 0; i < ClipboardHistory.MaxUnpinnedImages + 5; i++)
+        {
+            // Note: byte[] length-1 payloads are fine for Core logic (PNG validity is the shell's job).
+            history.AddImage(new byte[] { (byte)i }, $"hash-{i}");
+        }
+
+        var images = history.Entries.Where(e => e.Kind == ClipboardEntryKind.Image).ToList();
+        Assert.Equal(ClipboardHistory.MaxUnpinnedImages, images.Count);
+        Assert.Contains(images, e => e.ContentHash == "hash-a" || e.ContentHash == $"hash-{ClipboardHistory.MaxUnpinnedImages + 4}");
+    }
+
+    [Fact]
+    public void Image_InvalidPayloadsRejectedAndRestoreFilters()
+    {
+        var history = new ClipboardHistory();
+        Assert.Equal(ClipboardAddResult.Rejected, history.AddImage(null, "h"));
+        Assert.Equal(ClipboardAddResult.Rejected, history.AddImage(Array.Empty<byte>(), "h"));
+        Assert.Equal(ClipboardAddResult.Rejected, history.AddImage(new byte[] { 1 }, null));
+        Assert.Equal(ClipboardAddResult.Rejected, history.AddImage(new byte[ClipboardHistory.MaxImageBytes + 1], "big"));
+
+        history.Restore(new[]
+        {
+            new ClipboardEntry { Kind = ClipboardEntryKind.Image, ImagePng = null, ContentHash = "x" },
+            new ClipboardEntry { Kind = ClipboardEntryKind.Image, ImagePng = new byte[] { 1 }, ContentHash = "ok" },
+            new ClipboardEntry { Text = "text-entry" },
+        });
+
+        Assert.Equal(2, history.Entries.Count);
+        Assert.Contains(history.Entries, e => e.Kind == ClipboardEntryKind.Image && e.ContentHash == "ok");
+        Assert.Contains(history.Entries, e => e.Text == "text-entry");
     }
 }
 

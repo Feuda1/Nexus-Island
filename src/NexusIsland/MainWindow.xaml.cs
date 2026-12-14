@@ -56,12 +56,20 @@ public partial class MainWindow : Window
     private bool _hiddenByFullscreen;
     private bool _loadingSettings;
     private bool _settingVolume;
-    private bool _ownClipboardSet;
+    // Own-restore suppression is payload-based (not timeless bools): the text
+    // poll consumes only its own payload, the image poll only its own hash.
+    // A shared/timeless flag wedged after an image restore and swallowed the
+    // next real user copy (CLIP-2 review, critical #1).
+    private string? _ownText;
+    private string? _ownImageHash;
+    private uint _lastClipboardSequence;
+    private bool _textSuppressedForSequence;
     private DateTimeOffset _lastCpuAlert = DateTimeOffset.MinValue;
     private int _lastArtHash;
 
     private readonly DispatcherTimer _clockTimer = new() { Interval = TimeSpan.FromSeconds(1) };
     private readonly DispatcherTimer _clipboardTimer = new() { Interval = TimeSpan.FromMilliseconds(900) };
+    private readonly DispatcherTimer _imageClipboardTimer = new() { Interval = TimeSpan.FromMilliseconds(2500) };
     private readonly DispatcherTimer _collapseTimer = new() { Interval = TimeSpan.FromMilliseconds(550) };
     private readonly DispatcherTimer _notificationTimer = new() { Interval = TimeSpan.FromSeconds(4.5) };
     private readonly DispatcherTimer _fullscreenTimer = new() { Interval = TimeSpan.FromSeconds(2) };
@@ -95,6 +103,8 @@ public partial class MainWindow : Window
         _clockTimer.Tick += OnClockTick;
         _clipboardTimer.Tick += OnClipboardTick;
         _clipboardTimer.Interval = TimeSpan.FromMilliseconds(900);
+        _imageClipboardTimer.Tick += OnImageClipboardTick;
+        _imageClipboardTimer.Interval = TimeSpan.FromMilliseconds(2500);
         _collapseTimer.Tick += (_, _) => { if (_state is IslandState.Hover or IslandState.Expanded) SetState(_settings.FocusMode ? IslandState.Focus : IslandState.Idle); };
         _notificationTimer.Tick += (_, _) => { if (_state == IslandState.Notification) SetState(_stateBeforeNotification); };
         _fullscreenTimer.Tick += OnFullscreenTick;
@@ -136,6 +146,7 @@ public partial class MainWindow : Window
 
         _clockTimer.Start();
         _clipboardTimer.Start();
+        _imageClipboardTimer.Start();
         _fullscreenTimer.Start();
 
         _mediaModule.Service.Changed += (_, _) => Dispatcher.InvokeAsync(RefreshMediaAsync);
@@ -149,6 +160,7 @@ public partial class MainWindow : Window
     {
         _clockTimer.Stop();
         _clipboardTimer.Stop();
+        _imageClipboardTimer.Stop();
         _fullscreenTimer.Stop();
         _collapseTimer.Stop();
         _notificationTimer.Stop();
@@ -429,13 +441,21 @@ public partial class MainWindow : Window
         {
             if (!Clipboard.ContainsText()) return;
             string? text = Clipboard.GetText();
-            if (_ownClipboardSet)
+            if (_ownText is not null && text == _ownText)
             {
-                _ownClipboardSet = false;
+                _ownText = null; // consumed by this poll only
                 return;
             }
 
-            if (_clipboardModule.History.Add(text))
+            // One clipboard sequence carrying both formats = one copy: if the
+            // image poll already captured this sequence, skip the text twin.
+            uint sequence = ClipboardSequence.Get();
+            if (_textSuppressedForSequence && sequence == _lastClipboardSequence)
+            {
+                return;
+            }
+
+            if (_clipboardModule.History.Add(text) is ClipboardAddResult.Added or ClipboardAddResult.Moved)
             {
                 _clipboardModule.Save();
                 if (_state == IslandState.Expanded) RefreshClipboardUi();
@@ -444,6 +464,70 @@ public partial class MainWindow : Window
         catch
         {
             // Clipboard can be temporarily unavailable (lock screen, busy app) — retry next tick.
+        }
+    }
+
+    private string? _lastImageHash;
+
+    /// <summary>
+    /// Image poll gated by the clipboard sequence number: unchanged clipboard
+    /// content costs one P/Invoke per tick, never a PNG re-encode (review #2).
+    /// Own restores are suppressed by payload hash, consumed only here.
+    /// </summary>
+    private void OnImageClipboardTick(object? sender, EventArgs e)
+    {
+        if (!_settings.ClipboardHistoryEnabled || _state == IslandState.Hidden) return;
+        try
+        {
+            uint sequence = ClipboardSequence.Get();
+            if (sequence == _lastClipboardSequence) return; // unchanged: no decode, no encode
+            _lastClipboardSequence = sequence;
+
+            if (!Clipboard.ContainsImage()) return;
+            var image = Clipboard.GetImage();
+            if (image is null) return;
+
+            // Dimension guard BEFORE the expensive PNG encode.
+            long megapixels = (long)image.PixelWidth * image.PixelHeight / 1_000_000L;
+            if (megapixels > 12)
+            {
+                FileLogger.Write($"clipboard image skipped: {image.PixelWidth}x{image.PixelHeight} too large");
+                _textSuppressedForSequence = false;
+                return;
+            }
+
+            var encoder = new PngBitmapEncoder();
+            encoder.Frames.Add(BitmapFrame.Create(image));
+            using var ms = new MemoryStream();
+            encoder.Save(ms);
+            byte[] png = ms.ToArray();
+            if (png.Length > ClipboardHistory.MaxImageBytes)
+            {
+                FileLogger.Write($"clipboard image skipped: {png.Length} bytes over limit");
+                _textSuppressedForSequence = false;
+                return;
+            }
+
+            string hash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(png));
+            if (_ownImageHash is not null && hash == _ownImageHash)
+            {
+                _ownImageHash = null; // consumed by this poll only
+                return;
+            }
+
+            if (hash == _lastImageHash) return;
+            _lastImageHash = hash;
+            _textSuppressedForSequence = true; // suppress the text twin of this copy
+
+            if (_clipboardModule.History.AddImage(png, hash) is ClipboardAddResult.Added or ClipboardAddResult.Moved)
+            {
+                _clipboardModule.Save();
+                if (_state == IslandState.Expanded) RefreshClipboardUi();
+            }
+        }
+        catch
+        {
+            // Same transient-clipboard tolerance as the text poll.
         }
     }
 
@@ -812,17 +896,62 @@ public partial class MainWindow : Window
 
     private UIElement BuildClipboardRow(ClipboardEntry entry)
     {
-        string preview = entry.Text.Replace("\r", " ").Replace("\n", " ");
-        if (preview.Length > 90) preview = preview[..90] + "…";
-
-        var text = new TextBlock
+        UIElement content;
+        if (entry.Kind == ClipboardEntryKind.Image && entry.ImagePng is { Length: > 0 } png)
         {
-            Text = preview,
-            Style = (Style)FindResource("Text.Secondary"),
-            VerticalAlignment = VerticalAlignment.Center,
-            TextTrimming = TextTrimming.CharacterEllipsis,
-            MaxWidth = 290,
-        };
+            var thumb = new System.Windows.Controls.Image
+            {
+                Width = 44,
+                Height = 30,
+                Stretch = Stretch.UniformToFill,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(0, 0, 8, 0),
+            };
+            try
+            {
+                using var ms = new MemoryStream(png);
+                var bmp = new BitmapImage();
+                bmp.BeginInit();
+                bmp.CacheOption = BitmapCacheOption.OnLoad;
+                bmp.DecodePixelWidth = 88; // thumbnail only: a 4MB gradient can decode to ~96MB full-size
+                bmp.StreamSource = ms;
+                bmp.EndInit();
+                bmp.Freeze();
+                thumb.Source = bmp;
+            }
+            catch
+            {
+                thumb.Source = null; // broken blob: row still shows caption below
+            }
+
+            var caption = new TextBlock
+            {
+                Text = $"Изображение · {ByteFormatter.Format((ulong)png.Length)} · {entry.CapturedAt:HH:mm}",
+                Style = (Style)FindResource("Text.Secondary"),
+                VerticalAlignment = VerticalAlignment.Center,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                MaxWidth = 240,
+            };
+            var stack = new StackPanel { Orientation = Orientation.Horizontal };
+            stack.Children.Add(thumb);
+            stack.Children.Add(caption);
+            content = stack;
+        }
+        else
+        {
+            string preview = entry.Text.Replace("\r", " ").Replace("\n", " ");
+            if (preview.Length > 90) preview = preview[..90] + "…";
+            content = new TextBlock
+            {
+                Text = preview,
+                Style = (Style)FindResource("Text.Secondary"),
+                VerticalAlignment = VerticalAlignment.Center,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                MaxWidth = 290,
+            };
+        }
+
+        var text = content;
 
         var pinButton = new Button
         {
@@ -869,12 +998,27 @@ public partial class MainWindow : Window
         {
             try
             {
-                _ownClipboardSet = true;
-                Clipboard.SetText(entry.Text);
+                if (entry.Kind == ClipboardEntryKind.Image && entry.ImagePng is { Length: > 0 } png)
+                {
+                    _ownImageHash = entry.ContentHash
+                        ?? Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(png));
+                    using var ms = new MemoryStream(png);
+                    var decoder = new PngBitmapDecoder(ms, BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad);
+                    Clipboard.SetImage(decoder.Frames[0]);
+                    _lastClipboardSequence = ClipboardSequence.Get(); // our own write: don't recapture
+                }
+                else
+                {
+                    _ownText = entry.Text;
+                    Clipboard.SetText(entry.Text);
+                }
+
                 SetState(IslandState.Idle);
             }
             catch (Exception ex)
             {
+                _ownText = null;
+                _ownImageHash = null; // never wedge suppression on a failed restore
                 FileLogger.Write($"clipboard restore failed: {ex.Message}");
             }
         };

@@ -75,7 +75,10 @@ internal sealed class SqliteStorage
                 id TEXT PRIMARY KEY,
                 text TEXT NOT NULL,
                 captured_at TEXT NOT NULL,
-                is_pinned INTEGER NOT NULL DEFAULT 0
+                is_pinned INTEGER NOT NULL DEFAULT 0,
+                kind TEXT NOT NULL DEFAULT 'text',
+                image_png BLOB,
+                content_hash TEXT
             );
             CREATE TABLE IF NOT EXISTS notifications (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -86,7 +89,31 @@ internal sealed class SqliteStorage
             );
             """;
         cmd.ExecuteNonQuery();
+        EnsureClipboardColumns(connection); // migrate pre-CLIP-2 databases
         return true;
+    }
+
+    /// <summary>Adds CLIP-2 columns to databases created before image support.</summary>
+    private static void EnsureClipboardColumns(SqliteConnection connection)
+    {
+        foreach (var (name, ddl) in new[]
+        {
+            ("kind", "ALTER TABLE clipboard_items ADD COLUMN kind TEXT NOT NULL DEFAULT 'text'"),
+            ("image_png", "ALTER TABLE clipboard_items ADD COLUMN image_png BLOB"),
+            ("content_hash", "ALTER TABLE clipboard_items ADD COLUMN content_hash TEXT"),
+        })
+        {
+            using var check = connection.CreateCommand();
+            check.CommandText = "SELECT COUNT(*) FROM pragma_table_info('clipboard_items') WHERE name = $name";
+            check.Parameters.AddWithValue("$name", name);
+            long exists = Convert.ToInt64(check.ExecuteScalar() ?? 0L, CultureInfo.InvariantCulture);
+            if (exists == 0)
+            {
+                using var alter = connection.CreateCommand();
+                alter.CommandText = ddl;
+                alter.ExecuteNonQuery();
+            }
+        }
     }
 
     private void QuarantineCorruptDb()
@@ -155,19 +182,23 @@ internal sealed class SqliteStorage
         {
             using var connection = Open();
             using var cmd = connection.CreateCommand();
-            cmd.CommandText = "SELECT id, text, captured_at, is_pinned FROM clipboard_items ORDER BY captured_at DESC";
+            cmd.CommandText = "SELECT id, text, captured_at, is_pinned, kind, image_png, content_hash FROM clipboard_items ORDER BY captured_at DESC";
             using var reader = cmd.ExecuteReader();
             while (reader.Read())
             {
                 if (Guid.TryParse(reader.GetString(0), out var id)
                     && DateTimeOffset.TryParse(reader.GetString(2), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var at))
                 {
+                    bool isImage = string.Equals(reader.GetString(4), "image", StringComparison.OrdinalIgnoreCase);
                     result.Add(new ClipboardEntry
                     {
                         Id = id,
+                        Kind = isImage ? ClipboardEntryKind.Image : ClipboardEntryKind.Text,
                         Text = reader.GetString(1),
                         CapturedAt = at,
                         IsPinned = reader.GetInt32(3) != 0,
+                        ImagePng = reader.IsDBNull(5) ? null : (byte[])reader.GetValue(5),
+                        ContentHash = reader.IsDBNull(6) ? null : reader.GetString(6),
                     });
                 }
             }
@@ -199,19 +230,28 @@ internal sealed class SqliteStorage
             using var insert = connection.CreateCommand();
             insert.Transaction = transaction;
             insert.CommandText = """
-                INSERT INTO clipboard_items(id, text, captured_at, is_pinned)
-                VALUES($id, $text, $at, $pinned)
+                INSERT INTO clipboard_items(id, text, captured_at, is_pinned, kind, image_png, content_hash)
+                VALUES($id, $text, $at, $pinned, $kind, $png, $hash)
                 """;
             insert.Parameters.AddWithValue("$id", string.Empty);
             insert.Parameters.AddWithValue("$text", string.Empty);
             insert.Parameters.AddWithValue("$at", string.Empty);
             insert.Parameters.AddWithValue("$pinned", 0);
+            insert.Parameters.AddWithValue("$kind", "text");
+            insert.Parameters.AddWithValue("$png", DBNull.Value);
+            insert.Parameters.AddWithValue("$hash", DBNull.Value);
             foreach (var entry in snapshot)
             {
+                bool isImage = entry.Kind == ClipboardEntryKind.Image;
                 insert.Parameters["$id"].Value = entry.Id.ToString("D");
-                insert.Parameters["$text"].Value = entry.Text;
+                insert.Parameters["$text"].Value = isImage ? string.Empty : entry.Text;
                 insert.Parameters["$at"].Value = entry.CapturedAt.ToString("O", CultureInfo.InvariantCulture);
                 insert.Parameters["$pinned"].Value = entry.IsPinned ? 1 : 0;
+                insert.Parameters["$kind"].Value = isImage ? "image" : "text";
+                insert.Parameters["$png"].Value = isImage && entry.ImagePng is not null
+                    ? entry.ImagePng
+                    : DBNull.Value;
+                insert.Parameters["$hash"].Value = (object?)entry.ContentHash ?? DBNull.Value;
                 insert.ExecuteNonQuery();
             }
 
@@ -221,6 +261,80 @@ internal sealed class SqliteStorage
         catch (Exception ex)
         {
             FileLogger.Write($"sqlite clipboard save failed: {ex.Message}");
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// Incremental persist (CLIP-2 review #4): upsert current rows by Id and
+    /// delete rows no longer present — a pin toggle no longer rewrites every
+    /// image BLOB. Full-rewrite <see cref="SaveClipboard"/> remains for migration/tests.
+    /// </summary>
+    public bool UpsertClipboard(IEnumerable<ClipboardEntry> entries)
+    {
+        if (!EnsureCreated()) return false;
+        try
+        {
+            var snapshot = entries.ToList();
+            using var connection = Open();
+            using var transaction = connection.BeginTransaction();
+
+            using var upsert = connection.CreateCommand();
+            upsert.Transaction = transaction;
+            upsert.CommandText = """
+                INSERT INTO clipboard_items(id, text, captured_at, is_pinned, kind, image_png, content_hash)
+                VALUES($id, $text, $at, $pinned, $kind, $png, $hash)
+                ON CONFLICT(id) DO UPDATE SET
+                    text=excluded.text, captured_at=excluded.captured_at,
+                    is_pinned=excluded.is_pinned, kind=excluded.kind,
+                    image_png=excluded.image_png, content_hash=excluded.content_hash
+                """;
+            upsert.Parameters.AddWithValue("$id", string.Empty);
+            upsert.Parameters.AddWithValue("$text", string.Empty);
+            upsert.Parameters.AddWithValue("$at", string.Empty);
+            upsert.Parameters.AddWithValue("$pinned", 0);
+            upsert.Parameters.AddWithValue("$kind", "text");
+            upsert.Parameters.AddWithValue("$png", DBNull.Value);
+            upsert.Parameters.AddWithValue("$hash", DBNull.Value);
+            foreach (var entry in snapshot)
+            {
+                bool isImage = entry.Kind == ClipboardEntryKind.Image;
+                upsert.Parameters["$id"].Value = entry.Id.ToString("D");
+                upsert.Parameters["$text"].Value = isImage ? string.Empty : entry.Text;
+                upsert.Parameters["$at"].Value = entry.CapturedAt.ToString("O", CultureInfo.InvariantCulture);
+                upsert.Parameters["$pinned"].Value = entry.IsPinned ? 1 : 0;
+                upsert.Parameters["$kind"].Value = isImage ? "image" : "text";
+                upsert.Parameters["$png"].Value = isImage && entry.ImagePng is not null ? entry.ImagePng : DBNull.Value;
+                upsert.Parameters["$hash"].Value = (object?)entry.ContentHash ?? DBNull.Value;
+                upsert.ExecuteNonQuery();
+            }
+
+            using var prune = connection.CreateCommand();
+            prune.Transaction = transaction;
+            if (snapshot.Count == 0)
+            {
+                prune.CommandText = "DELETE FROM clipboard_items";
+            }
+            else
+            {
+                var names = new List<string>(snapshot.Count);
+                for (int i = 0; i < snapshot.Count; i++)
+                {
+                    string name = "$keep" + i;
+                    names.Add(name);
+                    prune.Parameters.AddWithValue(name, snapshot[i].Id.ToString("D"));
+                }
+
+                prune.CommandText = $"DELETE FROM clipboard_items WHERE id NOT IN ({string.Join(", ", names)})";
+            }
+
+            prune.ExecuteNonQuery();
+            transaction.Commit();
+            return true;
+        }
+        catch (Exception ex)
+        {
+            FileLogger.Write($"sqlite clipboard upsert failed: {ex.Message}");
             return false;
         }
     }

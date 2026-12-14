@@ -84,6 +84,15 @@ internal static class Win32
     }
 }
 
+/// <summary>Clipboard sequence number: changes on every clipboard write (cheap unchanged-check).</summary>
+internal static class ClipboardSequence
+{
+    [DllImport("user32.dll")]
+    private static extern uint GetClipboardSequenceNumber();
+
+    public static uint Get() => GetClipboardSequenceNumber();
+}
+
 /// <summary>Monitor placement in device-independent pixels, DPI-aware.</summary>
 internal static class MonitorPlacement
 {
