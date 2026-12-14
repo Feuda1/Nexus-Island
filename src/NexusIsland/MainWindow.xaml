@@ -325,6 +325,15 @@
                                     <Button Content="Сохранить" Click="AiSaveKey_Click" Style="{StaticResource IconButton}"
                                             Width="92" Height="28" Margin="8,0,0,0" />
                                 </StackPanel>
+                                <TextBlock Text="Пресет общения" Style="{StaticResource Text.Caption}" Margin="0,0,0,4" />
+                                <WrapPanel x:Name="AiPresetPanel" Margin="0,0,0,6" />
+                                <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
+                                    <CheckBox x:Name="AiHistoryCheckBox" Content="Помнить диалог"
+                                              Foreground="{DynamicResource TextPrimaryBrush}" Click="AiHistory_Click"
+                                              VerticalAlignment="Center" ToolTip="Диалог сохраняется и подмешивается к следующим запросам" />
+                                    <Button x:Name="AiClearButton" Content="Очистить диалог" Click="AiClearHistory_Click" Style="{StaticResource IconButton}"
+                                            Width="130" Height="24" FontSize="11" Margin="10,0,0,0" />
+                                </StackPanel>
                                 <Border Background="{DynamicResource CardBgBrush}" BorderBrush="{DynamicResource CardBorderBrush}"
                                         BorderThickness="1" CornerRadius="8" Padding="8,6" Margin="0,0,0,8">
                                     <TextBox x:Name="AiPromptBox" Background="Transparent" BorderThickness="0"

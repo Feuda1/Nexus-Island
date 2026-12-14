@@ -108,4 +108,53 @@ public sealed class SqliteStorageTests : IDisposable
         Assert.Equal("T", item.Title);
         Assert.Equal(NotificationPriority.High, item.Priority);
     }
+
+    [Fact]
+    public void AiConversation_RoundtripChronologicalAndClear()
+    {
+        var storage = NewStorage();
+        Assert.True(storage.AppendAiMessage("user", "привет"));
+        Assert.True(storage.AppendAiMessage("assistant", "здравствуй"));
+        Assert.True(storage.AppendAiMessage("USER", "ещё вопрос")); // role normalized
+
+        var loaded = storage.LoadAiConversation();
+        Assert.Equal(3, loaded.Count);
+        Assert.Equal(("user", "привет"), loaded[0]);
+        Assert.Equal(("assistant", "здравствуй"), loaded[1]);
+        Assert.Equal(("user", "ещё вопрос"), loaded[2]);
+
+        // Limit keeps the newest rows, still chronological.
+        var last2 = storage.LoadAiConversation(limit: 2);
+        Assert.Equal(2, last2.Count);
+        Assert.Equal(("assistant", "здравствуй"), last2[0]);
+
+        Assert.True(storage.ClearAiConversation());
+        Assert.Empty(storage.LoadAiConversation());
+    }
+
+    [Fact]
+    public void AiTurn_RoundtripAndBlankSideWritesNothing()
+    {
+        var storage = NewStorage();
+        Assert.True(storage.AppendAiTurn("question", "answer"));
+
+        // Blank assistant (empty completed stream) must not leave an orphan user row.
+        Assert.False(storage.AppendAiTurn("orphan question", "  "));
+        Assert.False(storage.AppendAiTurn("  ", "orphan answer"));
+
+        var loaded = storage.LoadAiConversation();
+        Assert.Equal(2, loaded.Count);
+        Assert.Equal(("user", "question"), loaded[0]);
+        Assert.Equal(("assistant", "answer"), loaded[1]);
+    }
+
+    [Fact]
+    public void AiConversation_RejectsSystemRoleAndBlankContent()
+    {
+        var storage = NewStorage();
+        Assert.False(storage.AppendAiMessage("system", "secret prompt"));
+        Assert.False(storage.AppendAiMessage("user", "  "));
+        Assert.False(storage.AppendAiMessage("user", null!));
+        Assert.Empty(storage.LoadAiConversation());
+    }
 }

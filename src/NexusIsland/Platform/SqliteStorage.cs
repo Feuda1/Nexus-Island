@@ -87,6 +87,12 @@ internal sealed class SqliteStorage
                 priority INTEGER NOT NULL DEFAULT 1,
                 created_at TEXT NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS ai_messages (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                role TEXT NOT NULL,
+                content TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            );
             """;
         cmd.ExecuteNonQuery();
         EnsureClipboardColumns(connection); // migrate pre-CLIP-2 databases
@@ -445,6 +451,144 @@ internal sealed class SqliteStorage
         catch (Exception ex)
         {
             FileLogger.Write($"sqlite notification append failed: {ex.Message}");
+            return false;
+        }
+    }
+
+    // ---------------------------------------------------------------- AI dialog (AI-3)
+
+    /// <summary>Loads the most recent dialog rows in chronological order (oldest first).</summary>
+    public List<(string Role, string Content)> LoadAiConversation(int limit = 40)
+    {
+        if (!EnsureCreated()) return new List<(string, string)>();
+        var result = new List<(string, string)>();
+        try
+        {
+            using var connection = Open();
+            using var cmd = connection.CreateCommand();
+            cmd.CommandText = """
+                SELECT role, content FROM ai_messages
+                WHERE id IN (SELECT id FROM ai_messages ORDER BY id DESC LIMIT $limit)
+                ORDER BY id ASC
+                """;
+            cmd.Parameters.AddWithValue("$limit", Math.Max(0, limit));
+            using var reader = cmd.ExecuteReader();
+            while (reader.Read())
+            {
+                result.Add((reader.GetString(0), reader.GetString(1)));
+            }
+        }
+        catch (Exception ex)
+        {
+            FileLogger.Write($"sqlite ai conversation load failed: {ex.Message}");
+        }
+
+        return result;
+    }
+
+    /// <summary>Persists one dialog turn. Only user/assistant rows are ever stored (never the system prompt).</summary>
+    public bool AppendAiMessage(string role, string content)
+    {
+        if (!EnsureCreated()) return false;
+        if (!string.Equals(role, "user", StringComparison.OrdinalIgnoreCase)
+            && !string.Equals(role, "assistant", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        if (string.IsNullOrWhiteSpace(content))
+        {
+            return false;
+        }
+
+        try
+        {
+            using var connection = Open();
+            using var cmd = connection.CreateCommand();
+            cmd.CommandText = """
+                INSERT INTO ai_messages(role, content, created_at)
+                VALUES($role, $content, $at)
+                """;
+            cmd.Parameters.AddWithValue("$role", role.ToLowerInvariant());
+            cmd.Parameters.AddWithValue("$content", content);
+            cmd.Parameters.AddWithValue("$at", DateTimeOffset.Now.ToString("O", CultureInfo.InvariantCulture));
+            cmd.ExecuteNonQuery();
+
+            using var trim = connection.CreateCommand();
+            trim.CommandText = "DELETE FROM ai_messages WHERE id NOT IN (SELECT id FROM ai_messages ORDER BY id DESC LIMIT 200)";
+            trim.ExecuteNonQuery();
+            return true;
+        }
+        catch (Exception ex)
+        {
+            FileLogger.Write($"sqlite ai message append failed: {ex.Message}");
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// Persists one completed user+assistant exchange atomically: both rows and
+    /// the 200-row trim run in a single transaction, so a failure cannot leave
+    /// an orphan turn that resurrects misaligned on the next load (AI-3 review).
+    /// A blank side writes nothing at all.
+    /// </summary>
+    public bool AppendAiTurn(string userContent, string assistantContent)
+    {
+        if (!EnsureCreated()) return false;
+        if (string.IsNullOrWhiteSpace(userContent) || string.IsNullOrWhiteSpace(assistantContent))
+        {
+            return false;
+        }
+
+        try
+        {
+            using var connection = Open();
+            using var transaction = connection.BeginTransaction();
+            using var insert = connection.CreateCommand();
+            insert.Transaction = transaction;
+            insert.CommandText = """
+                INSERT INTO ai_messages(role, content, created_at)
+                VALUES($role, $content, $at)
+                """;
+            insert.Parameters.AddWithValue("$role", "user");
+            insert.Parameters.AddWithValue("$content", string.Empty);
+            insert.Parameters.AddWithValue("$at", string.Empty);
+            foreach (var (role, content) in new[] { ("user", userContent), ("assistant", assistantContent) })
+            {
+                insert.Parameters["$role"].Value = role;
+                insert.Parameters["$content"].Value = content;
+                insert.Parameters["$at"].Value = DateTimeOffset.Now.ToString("O", CultureInfo.InvariantCulture);
+                insert.ExecuteNonQuery();
+            }
+
+            using var trim = connection.CreateCommand();
+            trim.Transaction = transaction;
+            trim.CommandText = "DELETE FROM ai_messages WHERE id NOT IN (SELECT id FROM ai_messages ORDER BY id DESC LIMIT 200)";
+            trim.ExecuteNonQuery();
+            transaction.Commit();
+            return true;
+        }
+        catch (Exception ex)
+        {
+            FileLogger.Write($"sqlite ai turn append failed: {ex.Message}");
+            return false;
+        }
+    }
+
+    public bool ClearAiConversation()
+    {
+        if (!EnsureCreated()) return false;
+        try
+        {
+            using var connection = Open();
+            using var cmd = connection.CreateCommand();
+            cmd.CommandText = "DELETE FROM ai_messages";
+            cmd.ExecuteNonQuery();
+            return true;
+        }
+        catch (Exception ex)
+        {
+            FileLogger.Write($"sqlite ai conversation clear failed: {ex.Message}");
             return false;
         }
     }

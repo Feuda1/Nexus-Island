@@ -46,6 +46,12 @@ public sealed class IslandSettings
     /// <summary>AI model id (AI-1).</summary>
     public string AiModel { get; set; } = AiChatConfig.DefaultModel;
 
+    /// <summary>AI system-prompt preset id (AI-3); unknown ids sanitize to the default preset.</summary>
+    public string AiPresetId { get; set; } = AiPresets.DefaultId;
+
+    /// <summary>Remember the AI dialog across asks/restarts (AI-3). Default on.</summary>
+    public bool AiHistoryEnabled { get; set; } = true;
+
     /// <summary>Update channel (UPD-1): which manifest.json the updater follows.</summary>
     public UpdateChannel UpdateChannel { get; set; } = UpdateChannel.Stable;
 
@@ -75,6 +81,8 @@ public sealed class IslandSettings
             DisabledIsolatedModules = DisabledIsolatedModules?.Where(p => !string.IsNullOrWhiteSpace(p)).Distinct().ToList() ?? new(),
             AiBaseUrl = SanitizedAiBaseUrl(),
             AiModel = string.IsNullOrWhiteSpace(AiModel) ? AiChatConfig.DefaultModel : AiModel.Trim(),
+            AiPresetId = AiPresets.ById(AiPresetId).Id,
+            AiHistoryEnabled = AiHistoryEnabled,
             UpdateChannel = Enum.IsDefined(UpdateChannel) ? UpdateChannel : UpdateChannel.Stable,
             AutoRestartIsolatedModules = AutoRestartIsolatedModules,
         };

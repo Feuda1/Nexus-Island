@@ -161,6 +161,7 @@ public partial class MainWindow : Window
         _ = RefreshMediaAsync();
 
         _notificationsModule.Items.AddRange(Db.LoadNotifications());
+        InitAiConversation();
         PushNotification("Nexus Island", "Остров активен. Ctrl+Alt+Space — панель, Ctrl+Alt+N — скрыть/показать.", NotificationPriority.Low, persist: false);
 
         _isolatedHost.ModuleReady += record => Dispatcher.InvokeAsync(() =>
@@ -918,6 +919,117 @@ public partial class MainWindow : Window
     private const string AiKeyName = "ai-api-key";
     private List<string>? _aiModels;
     private CancellationTokenSource? _aiStreamCts;
+    private AiConversation? _conversation;
+
+    /// <summary>(Re)builds the in-memory conversation from the active preset and,
+    /// when history is enabled, the persisted dialog (AI-3). System prompt is
+    /// never persisted — only user/assistant turns live in the DB.</summary>
+    private void InitAiConversation()
+    {
+        AiHistoryCheckBox.IsChecked = _settings.AiHistoryEnabled;
+        RefreshAiPresetChips();
+        string? lastAssistant = ReloadConversationFromDb();
+        if (!string.IsNullOrWhiteSpace(lastAssistant))
+        {
+            AiAnswer.Text = lastAssistant;
+        }
+    }
+
+    /// <summary>Rebuilds memory from the DB (history off = preset system only).
+    /// Returns the last assistant text, or null. Loads one row less than the
+    /// in-memory cap so a pair-aligned history needs no trimming, then drops
+    /// any leading assistant orphan a legacy/misaligned cut may have left.</summary>
+    private string? ReloadConversationFromDb()
+    {
+        _conversation = new AiConversation(AiPresets.ById(_settings.AiPresetId));
+        if (!_settings.AiHistoryEnabled)
+        {
+            return null;
+        }
+
+        string? lastAssistant = null;
+        foreach (var (role, content) in Db.LoadAiConversation(AiConversation.MaxMessages - 1))
+        {
+            _conversation.AppendLoaded(role, content);
+            if (string.Equals(role, "assistant", StringComparison.OrdinalIgnoreCase))
+            {
+                lastAssistant = content;
+            }
+        }
+
+        _conversation.DropLeadingAssistantTurns();
+        return lastAssistant;
+    }
+
+    private void RefreshAiPresetChips()
+    {
+        AiPresetPanel.Children.Clear();
+        var style = TryFindResource("IconButton") as Style;
+        var accent = TryFindResource("AccentBrush") as System.Windows.Media.Brush;
+        foreach (AiPreset preset in AiPresets.All)
+        {
+            var chip = new Button
+            {
+                Content = preset.Name,
+                Tag = preset.Id,
+                Style = style,
+                Width = double.NaN,
+                MinWidth = 72,
+                Height = 26,
+                FontSize = 11,
+                Margin = new Thickness(0, 0, 6, 4),
+            };
+            if (string.Equals(preset.Id, _settings.AiPresetId, StringComparison.OrdinalIgnoreCase))
+            {
+                chip.FontWeight = FontWeights.SemiBold;
+                if (accent is not null)
+                {
+                    chip.Foreground = accent;
+                }
+            }
+
+            chip.Click += AiPreset_Click;
+            AiPresetPanel.Children.Add(chip);
+        }
+    }
+
+    private void AiPreset_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { Tag: string id })
+        {
+            return;
+        }
+
+        AiPreset preset = AiPresets.ById(id);
+        _settings.AiPresetId = preset.Id;
+        SaveSettings();
+        _conversation?.SetPreset(preset); // turns stay, system prompt swaps (AI-3)
+        RefreshAiPresetChips();
+    }
+
+    private void AiHistory_Click(object sender, RoutedEventArgs e)
+    {
+        _settings.AiHistoryEnabled = AiHistoryCheckBox.IsChecked == true;
+        SaveSettings();
+        if (_settings.AiHistoryEnabled)
+        {
+            InitAiConversation(); // resume the persisted dialog
+        }
+    }
+
+    private void AiClearHistory_Click(object sender, RoutedEventArgs e)
+    {
+        if (!Db.ClearAiConversation())
+        {
+            // Do not claim success: reload so memory matches what is still stored.
+            ReloadConversationFromDb();
+            AiAnswer.Text = "Не удалось очистить диалог (см. лог).";
+            return;
+        }
+
+        _conversation?.Clear();
+        AiAnswer.Text = "Диалог очищен.";
+    }
 
     private void RefreshAiKeyStatus()
     {
@@ -1155,6 +1267,11 @@ public partial class MainWindow : Window
         var cts = new CancellationTokenSource();
         _aiStreamCts = cts;
         AiAskButton.IsEnabled = false;
+        // Preset/history/clear controls are frozen mid-stream (AI-3 review):
+        // toggling or clearing under a live stream would race the persist block.
+        AiPresetPanel.IsEnabled = false;
+        AiHistoryCheckBox.IsEnabled = false;
+        AiClearButton.IsEnabled = false;
         AiCancelButton.Visibility = Visibility.Visible;
         AiAnswer.Text = string.Empty;
 
@@ -1163,12 +1280,28 @@ public partial class MainWindow : Window
         try
         {
             using var client = new AiChatClient(config);
-            string full = await client.CompleteStreamingAsync(
-                new[]
+
+            // AI-3: with history on, the whole remembered dialog goes to the
+            // endpoint; with it off, only preset system + this question.
+            AiConversation? conversation = _conversation;
+            bool remember = _settings.AiHistoryEnabled && conversation is not null;
+            List<AiMessage> request;
+            if (remember)
+            {
+                request = conversation!.Messages.ToList();
+                request.Add(AiMessage.User(prompt));
+            }
+            else
+            {
+                request = new List<AiMessage>
                 {
-                    AiMessage.System("Ты — помощник в острове Nexus Island. Отвечай кратко и по делу на русском языке."),
+                    AiMessage.System(AiPresets.ById(_settings.AiPresetId).SystemPrompt),
                     AiMessage.User(prompt),
-                },
+                };
+            }
+
+            string full = await client.CompleteStreamingAsync(
+                request,
                 apiKey,
                 async delta =>
                 {
@@ -1181,6 +1314,30 @@ public partial class MainWindow : Window
                     }
                 },
                 cancellationToken: cts.Token);
+
+            // Only a completed, non-empty stream enters the remembered dialog
+            // (AI-3): cancelled/errored partials stay visible but are not
+            // persisted, and an empty answer leaves no orphan user turn. The
+            // pair is written atomically; on failure memory is rebuilt from
+            // the DB so the two never silently diverge. The conversation
+            // instance is re-checked in case it was replaced mid-stream.
+            if (remember
+                && !string.IsNullOrWhiteSpace(full)
+                && ReferenceEquals(_conversation, conversation)
+                && _settings.AiHistoryEnabled)
+            {
+                if (Db.AppendAiTurn(prompt, full))
+                {
+                    conversation!.AddUser(prompt);
+                    conversation.AddAssistant(full);
+                }
+                else
+                {
+                    FileLogger.Write("ai: dialog turn persist failed, reloading memory from DB");
+                    ReloadConversationFromDb();
+                }
+            }
+
             AiAnswer.Text = full.Length == 0 ? "(пустой ответ)" : full;
         }
         catch (OperationCanceledException) when (cts.IsCancellationRequested)
@@ -1205,6 +1362,9 @@ public partial class MainWindow : Window
         finally
         {
             AiAskButton.IsEnabled = true;
+            AiPresetPanel.IsEnabled = true;
+            AiHistoryCheckBox.IsEnabled = true;
+            AiClearButton.IsEnabled = true;
             AiCancelButton.Visibility = Visibility.Collapsed;
             if (ReferenceEquals(_aiStreamCts, cts))
             {
