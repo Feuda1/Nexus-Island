@@ -308,6 +308,26 @@
                                 <Slider x:Name="ScaleSlider" Style="{StaticResource NexusSlider}" Minimum="85" Maximum="130"
                                         Margin="0,0,0,10" IsMoveToPointEnabled="True" ValueChanged="ScaleSlider_ValueChanged" />
 
+                                <Grid Margin="0,0,0,10">
+                                    <TextBlock Text="Монитор" Style="{StaticResource Text.Secondary}" VerticalAlignment="Center" />
+                                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                                        <Button x:Name="MonitorPrevButton" Style="{StaticResource IconButton}" Width="24" Height="24"
+                                                ToolTip="Предыдущий монитор" Click="MonitorPrevButton_Click">
+                                            <Path Width="11" Height="11" Stretch="Uniform"
+                                                  Stroke="{DynamicResource TextSecondaryBrush}" StrokeThickness="1.8"
+                                                  Data="{StaticResource Icon.ChevronLeft}" />
+                                        </Button>
+                                        <TextBlock x:Name="MonitorLabel" Style="{StaticResource Text.Secondary}"
+                                                   VerticalAlignment="Center" Margin="4,0" MinWidth="52" TextAlignment="Center" Text="1 / 1" />
+                                        <Button x:Name="MonitorNextButton" Style="{StaticResource IconButton}" Width="24" Height="24"
+                                                ToolTip="Следующий монитор" Click="MonitorNextButton_Click">
+                                            <Path Width="11" Height="11" Stretch="Uniform"
+                                                  Stroke="{DynamicResource TextSecondaryBrush}" StrokeThickness="1.8"
+                                                  Data="{StaticResource Icon.ChevronRight}" />
+                                        </Button>
+                                    </StackPanel>
+                                </Grid>
+
                                 <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
                                     <CheckBox x:Name="DndCheckBox" Content="Не беспокоить" Foreground="{DynamicResource TextPrimaryBrush}"
                                               Click="DndCheckBox_Click" VerticalAlignment="Center" />

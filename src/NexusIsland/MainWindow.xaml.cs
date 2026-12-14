@@ -950,6 +950,7 @@ public partial class MainWindow : Window
             ClipboardCheckBox.IsChecked = _settings.ClipboardHistoryEnabled;
             UpdateDndIcon();
             UpdateThemeButtons();
+            RefreshMonitorUi();
             UpdateSettingsMeta();
             TrayMenuStateChanged?.Invoke(_settings.DoNotDisturb, _settings.FocusMode);
         }
@@ -1072,6 +1073,49 @@ public partial class MainWindow : Window
         Shell.CornerRadius = new CornerRadius(size.Radius * _settings.Scale);
         Reposition(animate: false, useCurrentSize: true);
         SaveSettings();
+    }
+
+    private void RefreshMonitorUi()
+    {
+        if (MonitorLabel is null) return;
+        try
+        {
+            var monitors = MonitorPlacement.GetMonitors(this);
+            int count = Math.Max(1, monitors.Count);
+            int index = Math.Clamp(_settings.MonitorIndex, 0, count - 1);
+            MonitorLabel.Text = $"{index + 1} / {count}";
+            bool single = count <= 1;
+            MonitorPrevButton.IsEnabled = !single;
+            MonitorNextButton.IsEnabled = !single;
+        }
+        catch
+        {
+            MonitorLabel.Text = "1 / 1";
+        }
+    }
+
+    private void MonitorPrevButton_Click(object sender, RoutedEventArgs e) => StepMonitor(-1);
+
+    private void MonitorNextButton_Click(object sender, RoutedEventArgs e) => StepMonitor(1);
+
+    private void StepMonitor(int delta)
+    {
+        try
+        {
+            var monitors = MonitorPlacement.GetMonitors(this);
+            if (monitors.Count <= 1) return;
+            int next = Math.Clamp(_settings.MonitorIndex + delta, 0, monitors.Count - 1);
+            if (next == _settings.MonitorIndex) return;
+            _settings.MonitorIndex = next;
+            SaveSettings();
+            RefreshMonitorUi();
+            UpdateSettingsMeta();
+            Reposition(animate: true, useCurrentSize: true);
+        }
+        catch (Exception ex)
+        {
+            FileLogger.Write($"monitor step failed: {ex.Message}");
+        }
     }
 
     private void DndCheckBox_Click(object sender, RoutedEventArgs e)
