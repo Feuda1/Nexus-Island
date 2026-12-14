@@ -96,10 +96,17 @@ internal sealed class IsolatedModuleHost : IDisposable
         return File.Exists(devPath) ? devPath : null;
     }
 
-    public async Task StartAllAsync()
+    private List<(IsolatedModuleManifest Manifest, string Dir)>? _discoveredCache;
+
+    /// <summary>Discovered modules (cached; refreshed on <see cref="StartAllAsync"/>).</summary>
+    public IReadOnlyList<(IsolatedModuleManifest Manifest, string Dir)> Discovered =>
+        _discoveredCache ?? Discover().ToList();
+
+    public async Task StartAllAsync(IReadOnlyCollection<string>? disabledIds = null)
     {
         string? runner = ResolveRunnerExe();
-        var discovered = Discover();
+        var discovered = Discover().ToList();
+        _discoveredCache = discovered;
         if (discovered.Count == 0) return;
 
         if (runner is null)
@@ -115,8 +122,78 @@ internal sealed class IsolatedModuleHost : IDisposable
 
         foreach (var (manifest, dir) in discovered)
         {
+            if (disabledIds is not null && disabledIds.Contains(manifest.Id))
+            {
+                AddRecord(new IsolatedModuleRecord(manifest, ModuleStatus.Disabled, null));
+                continue;
+            }
+
             await StartOneAsync(runner, manifest, dir);
         }
+    }
+
+    /// <summary>Stops one running isolated module (graceful, then kill). No-op if not running.</summary>
+    public void StopModule(string moduleId)
+    {
+        RunningModule? running;
+        lock (_gate)
+        {
+            running = _running.FirstOrDefault(r => r.Manifest.Id == moduleId);
+            if (running is not null) _running.Remove(running); // timed exit is expected, not a crash
+        }
+
+        if (running is null) return;
+        try
+        {
+            if (!running.Process.HasExited)
+            {
+                SendSync(running.Process, new ModuleMessage { Cmd = ModuleProtocol.CmdShutdown, Id = moduleId });
+                if (!running.Process.WaitForExit(1000))
+                {
+                    running.Process.Kill(entireProcessTree: true);
+                }
+            }
+        }
+        catch { /* already gone */ }
+        finally
+        {
+            try { running.Process.Dispose(); } catch { /* raced with HandleExit */ }
+        }
+
+        ReplaceRecord(new IsolatedModuleRecord(running.Manifest, ModuleStatus.Disabled, null));
+    }
+
+    /// <summary>Starts (or restarts) one discovered module.</summary>
+    public async Task StartModuleAsync(string moduleId)
+    {
+        string? runner = ResolveRunnerExe();
+        var discovered = Discovered;
+        var entry = discovered.FirstOrDefault(d => d.Manifest.Id == moduleId);
+        if (entry.Manifest is null)
+        {
+            FileLogger.Write($"isolated module '{moduleId}' not discovered");
+            return;
+        }
+
+        if (runner is null)
+        {
+            ReplaceRecord(new IsolatedModuleRecord(entry.Manifest, ModuleStatus.Failed, "runner not found"));
+            return;
+        }
+
+        lock (_gate)
+        {
+            if (_running.Any(r => r.Manifest.Id == moduleId)) return; // already running
+        }
+
+        await StartOneAsync(runner, entry.Manifest, entry.Dir);
+    }
+
+    /// <summary>Restart = stop (if running) + start.</summary>
+    public async Task RestartModuleAsync(string moduleId)
+    {
+        StopModule(moduleId);
+        await StartModuleAsync(moduleId);
     }
 
     private async Task StartOneAsync(string runnerExe, IsolatedModuleManifest manifest, string dir)

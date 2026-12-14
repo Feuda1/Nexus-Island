@@ -34,6 +34,9 @@ public sealed class IslandSettings
 
     public List<string> PinnedAppIds { get; set; } = new();
 
+    /// <summary>Ids of isolated modules (MOD-2) the user disabled in settings; not auto-started.</summary>
+    public List<string> DisabledIsolatedModules { get; set; } = new();
+
     /// <summary>Returns a copy with every value forced into its valid range.</summary>
     public IslandSettings Sanitized()
     {
@@ -54,6 +57,7 @@ public sealed class IslandSettings
             ShowTrayIcon = ShowTrayIcon,
             CpuWarningThreshold = Math.Clamp(CpuWarningThreshold, 0, 100),
             PinnedAppIds = PinnedAppIds?.Where(p => !string.IsNullOrWhiteSpace(p)).Distinct().ToList() ?? new(),
+            DisabledIsolatedModules = DisabledIsolatedModules?.Where(p => !string.IsNullOrWhiteSpace(p)).Distinct().ToList() ?? new(),
         };
     }
 }

@@ -358,6 +358,11 @@
                                 </StackPanel>
                                 <TextBlock Style="{StaticResource Text.Caption}" Margin="0,10,0,0"
                                            Text="Ctrl+Alt+N — показать/скрыть · Ctrl+Alt+Space — панель · Ctrl+Alt+H — скрыть" />
+
+                                <TextBlock Text="Изолированные модули" Style="{StaticResource Text.Secondary}" Margin="0,14,0,4" />
+                                <StackPanel x:Name="IsolatedModulesList" />
+                                <TextBlock x:Name="IsolatedModulesEmpty" Style="{StaticResource Text.Caption}"
+                                           Text="Нет модулей в %APPDATA%\NexusIsland\modules" TextWrapping="Wrap" />
                             </StackPanel>
                         </Border>
 

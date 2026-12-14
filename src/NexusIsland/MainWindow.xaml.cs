@@ -160,13 +160,16 @@ public partial class MainWindow : Window
         {
             PushNotification($"Модуль {record.Manifest.Name} готов", "Изолированный модуль запущен в отдельном процессе.", NotificationPriority.Low);
             UpdateSettingsMeta();
+            RefreshIsolatedModulesUi();
         });
         _isolatedHost.ModuleFailed += record => Dispatcher.InvokeAsync(() =>
         {
             PushNotification($"Модуль {record.Manifest.Name} недоступен", record.LastError ?? "неизвестная ошибка", NotificationPriority.High);
             UpdateSettingsMeta();
+            RefreshIsolatedModulesUi();
         });
-        _ = _isolatedHost.StartAllAsync();
+        _ = _isolatedHost.StartAllAsync(_settings.DisabledIsolatedModules);
+        RefreshIsolatedModulesUi();
     }
 
     public void ShutdownCleanly()
@@ -1247,6 +1250,107 @@ public partial class MainWindow : Window
         Shell.CornerRadius = new CornerRadius(size.Radius * _settings.Scale);
         Reposition(animate: false, useCurrentSize: true);
         SaveSettings();
+    }
+
+    /// <summary>MOD-2: rows for discovered isolated modules with enable/disable + restart.</summary>
+    private void RefreshIsolatedModulesUi()
+    {
+        if (IsolatedModulesList is null) return;
+        try
+        {
+            IsolatedModulesList.Children.Clear();
+            var discovered = _isolatedHost.Discovered;
+            IsolatedModulesEmpty.Visibility = discovered.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+            var records = _isolatedHost.Records.ToDictionary(r => r.Manifest.Id);
+
+            foreach (var (manifest, _) in discovered)
+            {
+                bool disabled = _settings.DisabledIsolatedModules.Contains(manifest.Id);
+                records.TryGetValue(manifest.Id, out var record);
+                string status = disabled ? "выкл" : record?.Status.ToString() ?? "—";
+
+                var label = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+                label.Children.Add(new TextBlock
+                {
+                    Text = manifest.Name,
+                    Style = (Style)FindResource("Text.Body"),
+                    TextTrimming = TextTrimming.CharacterEllipsis,
+                    MaxWidth = 170,
+                });
+                label.Children.Add(new TextBlock
+                {
+                    Text = $"{manifest.Version} · {status}",
+                    Style = (Style)FindResource("Text.Caption"),
+                });
+
+                var toggle = new Button
+                {
+                    Content = disabled ? "Вкл" : "Выкл",
+                    Style = (Style)FindResource("IconButton"),
+                    Width = 52,
+                    Height = 26,
+                    Foreground = (Brush)FindResource("AccentBrush"),
+                    ToolTip = disabled ? "Включить модуль" : "Отключить модуль",
+                };
+                toggle.Click += async (_, _) => await ToggleIsolatedModuleAsync(manifest.Id, !disabled);
+
+                var restart = new Button
+                {
+                    Content = "Старт",
+                    Style = (Style)FindResource("IconButton"),
+                    Width = 52,
+                    Height = 26,
+                    Foreground = (Brush)FindResource("TextSecondaryBrush"),
+                    ToolTip = "Перезапустить модуль",
+                    IsEnabled = !disabled,
+                };
+                restart.Click += async (_, _) =>
+                {
+                    await _isolatedHost.RestartModuleAsync(manifest.Id);
+                    RefreshIsolatedModulesUi();
+                };
+
+                var row = new Grid { Margin = new Thickness(0, 3, 0, 3) };
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                Grid.SetColumn(label, 0);
+                Grid.SetColumn(toggle, 1);
+                Grid.SetColumn(restart, 2);
+                row.Children.Add(label);
+                row.Children.Add(toggle);
+                row.Children.Add(restart);
+                IsolatedModulesList.Children.Add(row);
+            }
+        }
+        catch (Exception ex)
+        {
+            FileLogger.Write($"isolated modules UI refresh failed: {ex.Message}");
+        }
+    }
+
+    private async Task ToggleIsolatedModuleAsync(string moduleId, bool enable)
+    {
+        if (enable)
+        {
+            _settings.DisabledIsolatedModules.Remove(moduleId);
+            SaveSettings();
+            RefreshIsolatedModulesUi();
+            await _isolatedHost.StartModuleAsync(moduleId);
+        }
+        else
+        {
+            if (!_settings.DisabledIsolatedModules.Contains(moduleId))
+            {
+                _settings.DisabledIsolatedModules.Add(moduleId);
+            }
+
+            SaveSettings();
+            _isolatedHost.StopModule(moduleId);
+            RefreshIsolatedModulesUi();
+        }
+
+        UpdateSettingsMeta();
     }
 
     private void RefreshMonitorUi()

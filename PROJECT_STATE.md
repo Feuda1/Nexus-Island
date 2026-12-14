@@ -24,8 +24,8 @@ _Обновляется в конце каждой итерации. См. DEVEL
 
 ## Текущая задача
 
-- Итерация 7 (2026-12-14): MOD-1 базовая форма — изолированные модули в процессе Nexus.ModuleRunner (JSON Lines протокол в Core, discovery из %APPDATA%\NexusIsland\modules, sample-clock референс). Проверено dev-check-module: ready → убийство раннера → остров жив, краш залогирован. PingAsync хоста пока без UI-вызывающего (протокол для будущих модулей).
-- (нет активной) Следующая — по BACKLOG.md: MOD-2 (enable/disable+restart из UI), AI-1, DEV-1.
+- Итерация 8 (2026-12-15): MOD-2 — enable/disable/restart изолированных модулей из UI настроек (`DisabledIsolatedModules` в настройках, хост: StopModule/StartModuleAsync/RestartModuleAsync, пропуск отключённых при старте). Проверено: build, 30/30, dev-check-module ALL PASS. Ревью-фиксы MOD-1 (5f91c5c) ранее.
+- (нет активной) Следующая — по BACKLOG.md: AI-1, DEV-1, UPD-1.
 
 ## Известные проблемы
 
