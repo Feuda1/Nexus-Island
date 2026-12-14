@@ -1512,6 +1512,7 @@ public partial class MainWindow : Window
             return;
         }
 
+        AiPromptBox.Clear(); // AI-5: the prompt is captured; the box starts empty for the next turn
         PersistAiEndpointFromUi();
 
         AiChatConfig config;
