@@ -668,7 +668,9 @@ public partial class MainWindow : Window
     // active schedule window. The manual setting and tray checkbox keep their
     // own meaning; the schedule only ever adds silence.
     private bool _dndBySchedule;
-    private string _lastForegroundLabel = string.Empty;
+    private bool _fullscreenActive;
+    private string _gamingLabel = string.Empty;
+    private string _lastActiveLabel = string.Empty;
 
     private bool EffectiveDoNotDisturb => _settings.DoNotDisturb || _dndBySchedule;
 
@@ -693,13 +695,19 @@ public partial class MainWindow : Window
         UpdateClock();
         if (_state == IslandState.Hidden) return;
 
-        // PER-1: "Активно" line on the Home page — process name only, 1s cadence.
-        string foregroundLabel = ForegroundLabel.Format(
-            ForegroundApp.GetCurrentProcessName(Environment.ProcessId));
-        if (foregroundLabel.Length > 0 && foregroundLabel != _lastForegroundLabel)
+        // PER-1/GAM-1: "Активно" line on the Home page — process name only,
+        // 1s cadence. While a fullscreen app is detected OnFullscreenTick owns
+        // the line ("В игре: …"), so the regular label must not overwrite it.
+        // Mode is tracked by _fullscreenActive, never by label emptiness.
+        if (!_fullscreenActive)
         {
-            _lastForegroundLabel = foregroundLabel;
-            ForegroundText.Text = $"Активно: {foregroundLabel}";
+            string foregroundLabel = ForegroundLabel.Format(
+                ForegroundApp.GetCurrentProcessName(Environment.ProcessId));
+            if (foregroundLabel.Length > 0 && foregroundLabel != _lastActiveLabel)
+            {
+                _lastActiveLabel = foregroundLabel;
+                ForegroundText.Text = $"Активно: {foregroundLabel}";
+            }
         }
 
         var snapshot = _systemModule.Monitor.Sample();
@@ -837,8 +845,33 @@ public partial class MainWindow : Window
 
     private void OnFullscreenTick(object? sender, EventArgs e)
     {
-        if (!_settings.HideOnFullscreen) return;
         bool fullscreen = Win32.IsFullscreenAppRunning();
+
+        // GAM-1: the Home page shows which app is currently fullscreen
+        // ("В игре: …"), even when the island stays visible because
+        // HideOnFullscreen is off. Process name only — no window titles.
+        // Mode lives in _fullscreenActive; an unavailable foreground name
+        // keeps the previous gaming text instead of clearing the mode.
+        _fullscreenActive = fullscreen;
+        if (fullscreen)
+        {
+            string gamingLabel = ForegroundLabel.Format(
+                ForegroundApp.GetCurrentProcessName(Environment.ProcessId));
+            if (gamingLabel.Length > 0 && gamingLabel != _gamingLabel)
+            {
+                _gamingLabel = gamingLabel;
+                ForegroundText.Text = $"В игре: {gamingLabel}";
+            }
+        }
+        else if (_gamingLabel.Length > 0)
+        {
+            _gamingLabel = string.Empty;
+            ForegroundText.Text = _lastActiveLabel.Length > 0
+                ? $"Активно: {_lastActiveLabel}"
+                : "Активно: —";
+        }
+
+        if (!_settings.HideOnFullscreen) return;
         if (fullscreen && !_hiddenByFullscreen && _state != IslandState.Hidden)
         {
             _hiddenByFullscreen = true;
