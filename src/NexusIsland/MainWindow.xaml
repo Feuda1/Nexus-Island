@@ -354,6 +354,8 @@
                                     <Button x:Name="AiCancelButton" Content="Стоп" Click="AiCancel_Click" Visibility="Collapsed"
                                             Style="{StaticResource IconButton}" Width="76" Height="28" Margin="8,0,0,0"
                                             Foreground="{DynamicResource DangerBrush}" />
+                                    <Button x:Name="AiCopyButton" Content="Копировать ответ" Click="AiCopyAnswer_Click"
+                                            Style="{StaticResource IconButton}" Width="140" Height="28" Margin="8,0,0,0" />
                                 </StackPanel>
                                 <TextBlock x:Name="AiAnswer" Style="{StaticResource Text.Body}" Margin="0,8,0,0"
                                            TextWrapping="Wrap" Text="" />

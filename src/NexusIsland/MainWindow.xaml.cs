@@ -729,6 +729,11 @@ public partial class MainWindow : Window
             if (!Clipboard.ContainsText()) return;
             string? text = Clipboard.GetText();
             uint sequence = ClipboardSequence.Get();
+            if (_ownText is not null && text != _ownText)
+            {
+                _ownText = null; // stale token: the user copied something else first
+            }
+
             if (_ownText is not null && text == _ownText)
             {
                 _ownText = null; // consumed by this poll only
@@ -1282,6 +1287,7 @@ public partial class MainWindow : Window
         }
 
         _conversation?.Clear();
+        _aiLastAnswerText = string.Empty;
         AiAnswer.Text = "Диалог очищен.";
     }
 
@@ -1528,8 +1534,10 @@ public partial class MainWindow : Window
         AiPresetPanel.IsEnabled = false;
         AiHistoryCheckBox.IsEnabled = false;
         AiClearButton.IsEnabled = false;
+        AiCopyButton.IsEnabled = false; // no copying a mid-stream partial
         AiCancelButton.Visibility = Visibility.Visible;
         AiAnswer.Text = string.Empty;
+        _aiLastAnswerText = string.Empty; // previous answer no longer copyable mid-stream
 
         var buffer = new StringBuilder();
         var throttle = Stopwatch.StartNew();
@@ -1595,14 +1603,17 @@ public partial class MainWindow : Window
             }
 
             AiAnswer.Text = full.Length == 0 ? "(пустой ответ)" : full;
+            _aiLastAnswerText = full.Length == 0 ? string.Empty : full;
         }
         catch (OperationCanceledException) when (cts.IsCancellationRequested)
         {
             AiAnswer.Text = buffer.Length == 0 ? "Запрос отменён." : buffer.ToString() + "\n[остановлено]";
+            _aiLastAnswerText = buffer.ToString();
         }
         catch (AiChatException ex)
         {
             AiAnswer.Text = buffer.Length == 0 ? ex.Message : buffer.ToString() + $"\n[ошибка: {ex.Message}]";
+            _aiLastAnswerText = buffer.ToString();
         }
         catch (ArgumentException ex)
         {
@@ -1614,6 +1625,7 @@ public partial class MainWindow : Window
         {
             FileLogger.Write($"ai ask failed: {ex.Message}");
             AiAnswer.Text = buffer.Length == 0 ? "Ошибка запроса к AI. Подробности в логе." : buffer.ToString();
+            _aiLastAnswerText = buffer.ToString();
         }
         finally
         {
@@ -1621,6 +1633,7 @@ public partial class MainWindow : Window
             AiPresetPanel.IsEnabled = true;
             AiHistoryCheckBox.IsEnabled = true;
             AiClearButton.IsEnabled = true;
+            AiCopyButton.IsEnabled = true;
             AiCancelButton.Visibility = Visibility.Collapsed;
             if (ReferenceEquals(_aiStreamCts, cts))
             {
@@ -1634,6 +1647,71 @@ public partial class MainWindow : Window
     private void AiCancel_Click(object sender, RoutedEventArgs e)
     {
         try { _aiStreamCts?.Cancel(); } catch { /* stream already finished */ }
+    }
+
+    private int _aiCopyFeedbackGeneration;
+
+    /// <summary>Last REAL answer text (AI-4 provenance): set wherever AiAsk
+    /// displays an answer or a partial, cleared on a new ask and on dialog
+    /// clear. The copy button copies this — never the shared status label,
+    /// whose occupants (hints, errors, "Диалог очищен.") are not answers.</summary>
+    private string _aiLastAnswerText = string.Empty;
+
+    /// <summary>Copies the last answer to the clipboard (AI-4). The island's
+    /// own clipboard poll would otherwise re-capture it into history, so the
+    /// payload suppression token is armed first. Terminal service suffixes
+    /// are stripped end-anchored; the button briefly confirms or reports failure.</summary>
+    private async void AiCopyAnswer_Click(object sender, RoutedEventArgs e)
+    {
+        string text = _aiLastAnswerText;
+        const string stopSuffix = "\n[остановлено]";
+        if (text.EndsWith(stopSuffix, StringComparison.Ordinal))
+        {
+            text = text[..^stopSuffix.Length];
+        }
+
+        int errorMark = text.LastIndexOf("\n[ошибка:", StringComparison.Ordinal);
+        if (errorMark >= 0 && text.EndsWith("]", StringComparison.Ordinal))
+        {
+            text = text[..errorMark];
+        }
+
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            AiAnswer.Text = "Сначала задайте вопрос и дождитесь ответа.";
+            return;
+        }
+
+        try
+        {
+            _ownText = text; // consumed by the next text poll (payload suppression)
+            Clipboard.SetText(text);
+            FileLogger.Write($"ai answer copied ({text.Length} chars)");
+        }
+        catch (Exception ex)
+        {
+            if (_ownText == text)
+            {
+                _ownText = null; // never wedge suppression on a failed copy
+            }
+
+            FileLogger.Write($"ai answer copy failed: {ex.Message}");
+            await ShowAiCopyFeedbackAsync("Не удалось скопировать");
+            return;
+        }
+
+        await ShowAiCopyFeedbackAsync("Скопировано");
+    }
+
+    private async Task ShowAiCopyFeedbackAsync(string label)
+    {
+        int generation = ++_aiCopyFeedbackGeneration;
+        AiCopyButton.Content = label;
+        await Task.Delay(1500);
+        if (generation == _aiCopyFeedbackGeneration)
+        {
+            AiCopyButton.Content = "Копировать ответ";
+        }
     }
 
     // ---------------------------------------------------------------- launcher
