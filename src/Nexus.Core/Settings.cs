@@ -58,6 +58,11 @@ public sealed class IslandSettings
     /// <summary>Auto-restart crashed isolated modules with backoff (MOD-3). Default on.</summary>
     public bool AutoRestartIsolatedModules { get; set; } = true;
 
+    /// <summary>Pomodoro durations in minutes (WRK-2); clamped to 1..240 on sanitize.</summary>
+    public int PomodoroWorkMinutes { get; set; } = 25;
+    public int PomodoroShortBreakMinutes { get; set; } = 5;
+    public int PomodoroLongBreakMinutes { get; set; } = 15;
+
     /// <summary>Returns a copy with every value forced into its valid range.</summary>
     public IslandSettings Sanitized()
     {
@@ -85,6 +90,9 @@ public sealed class IslandSettings
             AiHistoryEnabled = AiHistoryEnabled,
             UpdateChannel = Enum.IsDefined(UpdateChannel) ? UpdateChannel : UpdateChannel.Stable,
             AutoRestartIsolatedModules = AutoRestartIsolatedModules,
+            PomodoroWorkMinutes = Math.Clamp(PomodoroWorkMinutes, 1, 240),
+            PomodoroShortBreakMinutes = Math.Clamp(PomodoroShortBreakMinutes, 1, 240),
+            PomodoroLongBreakMinutes = Math.Clamp(PomodoroLongBreakMinutes, 1, 240),
         };
     }
 

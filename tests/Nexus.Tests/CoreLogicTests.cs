@@ -249,6 +249,29 @@ public class SettingsTests
         Assert.Equal(0, settings.TopOffset);
         Assert.Equal(0, settings.MonitorIndex);
     }
+
+    [Fact]
+    public void Sanitized_ClampsPomodoroMinutes()
+    {
+        var clamped = new IslandSettings
+        {
+            PomodoroWorkMinutes = 0,
+            PomodoroShortBreakMinutes = -5,
+            PomodoroLongBreakMinutes = 10_000,
+        }.Sanitized();
+        Assert.Equal(1, clamped.PomodoroWorkMinutes);
+        Assert.Equal(1, clamped.PomodoroShortBreakMinutes);
+        Assert.Equal(240, clamped.PomodoroLongBreakMinutes);
+    }
+
+    [Fact]
+    public void Sanitized_PomodoroDefaultsPreserved()
+    {
+        var defaults = new IslandSettings().Sanitized();
+        Assert.Equal(25, defaults.PomodoroWorkMinutes);
+        Assert.Equal(5, defaults.PomodoroShortBreakMinutes);
+        Assert.Equal(15, defaults.PomodoroLongBreakMinutes);
+    }
 }
 
 public class ModuleRegistryTests

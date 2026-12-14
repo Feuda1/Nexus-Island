@@ -81,7 +81,7 @@ public partial class MainWindow : Window
     private readonly DispatcherTimer _notificationTimer = new() { Interval = TimeSpan.FromSeconds(4.5) };
     private readonly DispatcherTimer _fullscreenTimer = new() { Interval = TimeSpan.FromSeconds(2) };
     private readonly DispatcherTimer _pomoTimer = new() { Interval = TimeSpan.FromMilliseconds(250) };
-    private readonly PomodoroTimer _pomodoro = new();
+    private PomodoroTimer _pomodoro = null!; // created from settings in ctor (WRK-2)
     private DateTimeOffset _pomoLastTick = DateTimeOffset.Now;
 
     /// <summary>Raised so the tray menu checkboxes can mirror island state.</summary>
@@ -112,6 +112,7 @@ public partial class MainWindow : Window
 
         _clockTimer.Tick += OnClockTick;
         _pomoTimer.Tick += OnPomoTick;
+        _pomodoro = CreatePomodoroFromSettings();
         _pomodoro.PhaseCompleted += NotifyPomoPhaseCompleted;
         _clipboardTimer.Tick += OnClipboardTick;
         _clipboardTimer.Interval = TimeSpan.FromMilliseconds(900);
@@ -167,6 +168,7 @@ public partial class MainWindow : Window
 
         _notificationsModule.Items.AddRange(Db.LoadNotifications());
         InitAiConversation();
+        RefreshPomoPresetChips();
         RefreshPomoUi();
         PushNotification("Nexus Island", "Остров активен. Ctrl+Alt+Space — панель, Ctrl+Alt+N — скрыть/показать.", NotificationPriority.Low, persist: false);
 
@@ -574,6 +576,77 @@ public partial class MainWindow : Window
         PushNotification("Фокус · Помодоро", text, NotificationPriority.Normal);
     }
 
+    // WRK-2 duration presets: (name, work min, short break min, long break min).
+    private static readonly (string Name, int Work, int Short, int Long)[] PomoPresets =
+    {
+        ("25/5", 25, 5, 15),
+        ("50/10", 50, 10, 30),
+        ("15/5", 15, 5, 15),
+        ("90/15", 90, 15, 45),
+    };
+
+    private PomodoroTimer CreatePomodoroFromSettings() => new(
+        work: TimeSpan.FromMinutes(_settings.PomodoroWorkMinutes),
+        shortBreak: TimeSpan.FromMinutes(_settings.PomodoroShortBreakMinutes),
+        longBreak: TimeSpan.FromMinutes(_settings.PomodoroLongBreakMinutes));
+
+    private void PomoPreset_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { Tag: (int work, int shortBreak, int longBreak) })
+        {
+            return;
+        }
+
+        _settings.PomodoroWorkMinutes = work;
+        _settings.PomodoroShortBreakMinutes = shortBreak;
+        _settings.PomodoroLongBreakMinutes = longBreak;
+        SaveSettings();
+
+        // Durations live in the timer instance: recreate it (paused, fresh
+        // work phase) instead of disturbing a running countdown.
+        _pomoTimer.Stop();
+        _pomodoro.PhaseCompleted -= NotifyPomoPhaseCompleted;
+        _pomodoro = CreatePomodoroFromSettings();
+        _pomodoro.PhaseCompleted += NotifyPomoPhaseCompleted;
+        RefreshPomoPresetChips();
+        RefreshPomoUi();
+    }
+
+    private void RefreshPomoPresetChips()
+    {
+        PomoPresetPanel.Children.Clear();
+        var style = TryFindResource("IconButton") as Style;
+        var accent = TryFindResource("AccentBrush") as System.Windows.Media.Brush;
+        foreach (var preset in PomoPresets)
+        {
+            var chip = new Button
+            {
+                Content = preset.Name,
+                Tag = (preset.Work, preset.Short, preset.Long),
+                Style = style,
+                Width = double.NaN,
+                MinWidth = 58,
+                Height = 26,
+                FontSize = 11,
+                Margin = new Thickness(0, 0, 6, 4),
+            };
+            bool active = preset.Work == _settings.PomodoroWorkMinutes
+                && preset.Short == _settings.PomodoroShortBreakMinutes
+                && preset.Long == _settings.PomodoroLongBreakMinutes;
+            if (active)
+            {
+                chip.FontWeight = FontWeights.SemiBold;
+                if (accent is not null)
+                {
+                    chip.Foreground = accent;
+                }
+            }
+
+            chip.Click += PomoPreset_Click;
+            PomoPresetPanel.Children.Add(chip);
+        }
+    }
+
     private void RefreshPomoUi()
     {
         PomoPhase.Text = _pomodoro.Phase switch
@@ -585,7 +658,7 @@ public partial class MainWindow : Window
         TimeSpan remaining = _pomodoro.Remaining;
         PomoTime.Text = $"{(int)remaining.TotalMinutes}:{remaining.Seconds:00}";
         PomoProgress.Value = _pomodoro.PhaseProgress * 100;
-        PomoStatus.Text = $"Сессии: {_pomodoro.CompletedWorkSessions} · 25 мин работа / 5 мин перерыв";
+        PomoStatus.Text = $"Сессии: {_pomodoro.CompletedWorkSessions} · {(int)_pomodoro.WorkDuration.TotalMinutes} мин работа / {(int)_pomodoro.ShortBreakDuration.TotalMinutes} мин перерыв";
         PomoStartButton.Content = _pomodoro.IsRunning ? "Пауза" : "Старт";
     }
 

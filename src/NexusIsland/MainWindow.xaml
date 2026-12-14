@@ -551,6 +551,8 @@
                                              Margin="0,2,0,10" Foreground="{DynamicResource AccentBrush}" />
                                 <TextBlock x:Name="PomoStatus" Style="{StaticResource Text.Caption}" Margin="0,0,0,10"
                                            Text="Сессии: 0 · 25 мин работа / 5 мин перерыв" />
+                                <TextBlock Text="Пресет длительностей" Style="{StaticResource Text.Caption}" Margin="0,0,0,4" />
+                                <WrapPanel x:Name="PomoPresetPanel" Margin="0,0,0,4" />
                                 <StackPanel Orientation="Horizontal">
                                     <Button x:Name="PomoStartButton" Content="Старт" Click="PomoStartPause_Click"
                                             Style="{StaticResource IconButton}" Width="92" Height="30" />
