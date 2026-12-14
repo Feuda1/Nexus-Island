@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Diagnostics;
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
@@ -52,6 +53,8 @@ public partial class MainWindow : Window
     private readonly IsolatedModuleHost _isolatedHost = new();
     private readonly DevProjectService _devService = new();
     private readonly SecretStore _secretStore = new();
+    private readonly UpdateService _updateService = new();
+    private string? _stagedUpdateVersion;
 
     private IslandState _state = IslandState.Idle;
     private IReadOnlyList<string> _failedHotkeys = Array.Empty<string>();
@@ -138,6 +141,7 @@ public partial class MainWindow : Window
         ApplyTheme();
         Reposition(animate: false);
         LoadSettingsIntoUi();
+        ShowPage(_currentPage);
         RefreshClipboardUi();
         RefreshNotificationUi();
         UpdateClock();
@@ -172,6 +176,11 @@ public partial class MainWindow : Window
         });
         _ = _isolatedHost.StartAllAsync(_settings.DisabledIsolatedModules);
         RefreshIsolatedModulesUi();
+
+        // Only now is the new build "verified": everything above (timers, media,
+        // DB, isolated host) survived a full load. A crash anywhere earlier
+        // leaves the pending marker armed for StartupGuard to roll back.
+        _updateService.MarkVerified();
     }
 
     public void ShutdownCleanly()
@@ -394,6 +403,7 @@ public partial class MainWindow : Window
                 if (_state == IslandState.Expanded)
                 {
                     SetKeyboardInteractive(true);
+                    ShowPage("LauncherCard");
                     SearchBox.Focus();
                     SearchBox.SelectAll();
                 }
@@ -442,6 +452,48 @@ public partial class MainWindow : Window
     private void AiInput_PreviewMouseDown(object sender, MouseButtonEventArgs e)
     {
         SetKeyboardInteractive(true);
+    }
+
+    // ---------------------------------------------------------------- expanded pages (sub-islands)
+    // The expanded panel is a set of pages shown one at a time instead of one
+    // long scrolling stack: tabs on top, exactly one page visible below.
+
+    private static readonly string[] PageNames =
+    {
+        "PageHome", "DevCard", "AiCard", "LauncherCard",
+        "ClipboardCard", "NotificationsCard", "SettingsCard", "UpdatesCard",
+    };
+
+    private string _currentPage = "PageHome";
+
+    private void PageNav_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button { Tag: string page })
+        {
+            ShowPage(page);
+        }
+    }
+
+    private void ShowPage(string page)
+    {
+        if (!PageNames.Contains(page))
+        {
+            page = "PageHome";
+        }
+
+        _currentPage = page;
+        foreach (string name in PageNames)
+        {
+            if (FindName(name) is FrameworkElement element)
+            {
+                element.Visibility = name == page ? Visibility.Visible : Visibility.Collapsed;
+            }
+        }
+
+        foreach (Button button in PageNavPanel.Children.OfType<Button>())
+        {
+            SetThemeButtonState(button, button.Tag as string == page);
+        }
     }
 
     private void ScrollViewer_PreviewMouseWheel(object sender, MouseWheelEventArgs e)
@@ -1409,6 +1461,8 @@ public partial class MainWindow : Window
             AiModelBox.Text = _settings.AiModel;
             RefreshAiKeyStatus();
             _ = RefreshAiModelsAsync(auto: true);
+            UpdateChannelButtons();
+            RefreshUpdUi();
             UpdateDndIcon();
             UpdateThemeButtons();
             RefreshMonitorUi();
@@ -1436,11 +1490,11 @@ public partial class MainWindow : Window
             string isolatedText = isolated.Count == 0
                 ? string.Empty
                 : $" · Изол.: {string.Join(", ", isolated.Select(r => $"{r.Manifest.Id}={r.Status}"))}";
-            SettingsMeta.Text = $"{monitorText} · {hotkeyText} · v0.1.0 · Модулей: {_registry.Modules.Count} (падает изолированно){isolatedText}";
+            SettingsMeta.Text = $"{monitorText} · {hotkeyText} · v{AppVersionInfo.Current} · Модулей: {_registry.Modules.Count} (падает изолированно){isolatedText}";
         }
         catch
         {
-            SettingsMeta.Text = "v0.1.0";
+            SettingsMeta.Text = $"v{AppVersionInfo.Current}";
         }
     }
 
@@ -1744,6 +1798,139 @@ public partial class MainWindow : Window
     private void FocusButton_Click(object sender, RoutedEventArgs e) => SetFocusMode(!_settings.FocusMode);
 
     private void CollapseButton_Click(object sender, RoutedEventArgs e) => SetState(_settings.FocusMode ? IslandState.Focus : IslandState.Idle);
+
+    // ---------------------------------------------------------------- updates (UPD-1)
+
+    private static string ChannelName(UpdateChannel channel) => channel switch
+    {
+        UpdateChannel.Preview => "превью",
+        UpdateChannel.Dev => "разработка",
+        _ => "стабильная",
+    };
+
+    private void RefreshUpdUi()
+    {
+        UpdRollbackButton.Visibility = _updateService.HasBackup ? Visibility.Visible : Visibility.Collapsed;
+        if (_updateService.HasStagedUpdate)
+        {
+            UpdApplyButton.Visibility = Visibility.Visible;
+            UpdStatus.Text = $"Версия {_updateService.StagedVersion ?? "?"} готова: «Применить» перезапустит приложение.";
+        }
+        else
+        {
+            UpdApplyButton.Visibility = Visibility.Collapsed;
+            UpdStatus.Text = $"Текущая версия {AppVersionInfo.Current} · канал: {ChannelName(_settings.UpdateChannel)}";
+        }
+    }
+
+    private void UpdateChannelButtons()
+    {
+        SetThemeButtonState(UpdStableButton, _settings.UpdateChannel == UpdateChannel.Stable);
+        SetThemeButtonState(UpdPreviewButton, _settings.UpdateChannel == UpdateChannel.Preview);
+        SetThemeButtonState(UpdDevButton, _settings.UpdateChannel == UpdateChannel.Dev);
+    }
+
+    private void UpdateChannelButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button { Tag: string tag } && Enum.TryParse<UpdateChannel>(tag, out var channel))
+        {
+            _settings.UpdateChannel = channel;
+            SaveSettings();
+            UpdateChannelButtons();
+            RefreshUpdUi();
+        }
+    }
+
+    private async void UpdCheck_Click(object sender, RoutedEventArgs e)
+    {
+        UpdCheckButton.IsEnabled = false;
+        UpdStatus.Text = "Проверка обновлений…";
+        try
+        {
+            UpdateManifest? manifest = await _updateService.CheckAsync(_settings.UpdateChannel);
+            if (manifest is null)
+            {
+                UpdStatus.Text = $"Актуальная версия {AppVersionInfo.Current} (канал: {ChannelName(_settings.UpdateChannel)}).";
+                return;
+            }
+
+            UpdStatus.Text = $"Найдена версия {manifest.Version}. Скачивание…";
+            string version = await _updateService.DownloadAndStageAsync(manifest);
+            _stagedUpdateVersion = version;
+            UpdApplyButton.Visibility = Visibility.Visible;
+            UpdStatus.Text = $"Версия {version} скачана и проверена (SHA-256). «Применить» перезапустит приложение."
+                + (string.IsNullOrWhiteSpace(manifest.Notes) ? string.Empty : " " + manifest.Notes);
+        }
+        catch (InvalidOperationException ex)
+        {
+            UpdStatus.Text = ex.Message;
+        }
+        catch (System.Net.Http.HttpRequestException)
+        {
+            UpdStatus.Text = "Не удалось связаться с сервером обновлений. Проверьте сеть и попробуйте ещё раз.";
+        }
+        catch (Exception ex)
+        {
+            FileLogger.Write($"update check failed: {ex.Message}");
+            UpdStatus.Text = "Ошибка проверки обновлений. Подробности в логе.";
+        }
+        finally
+        {
+            UpdCheckButton.IsEnabled = true;
+        }
+    }
+
+    private void UpdApply_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            string version = _stagedUpdateVersion ?? _updateService.StagedVersion ?? AppVersionInfo.Current;
+            _updateService.ApplyStaged(version);
+            FileLogger.Write($"update {version} applied; restarting");
+            RestartAppForUpdate();
+        }
+        catch (Exception ex)
+        {
+            FileLogger.Write($"update apply failed: {ex.Message}");
+            UpdStatus.Text = "Не удалось применить обновление. Подробности в логе.";
+        }
+    }
+
+    private void UpdRollback_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            _updateService.RestoreLatestBackup();
+            _updateService.ClearPendingMarker();
+            FileLogger.Write("update rollback applied; restarting");
+            RestartAppForUpdate();
+        }
+        catch (Exception ex)
+        {
+            FileLogger.Write($"update rollback failed: {ex.Message}");
+            UpdStatus.Text = "Не удалось выполнить откат. Подробности в логе.";
+        }
+    }
+
+    /// <summary>
+    /// Restarts via a detached helper that waits for THIS process to actually
+    /// exit (mutex released, clean shutdown done) before starting the new
+    /// instance — a fixed sleep races slow shutdowns and the new instance
+    /// would bounce off the single-instance mutex.
+    /// </summary>
+    private void RestartAppForUpdate()
+    {
+        string exe = (Environment.ProcessPath ?? string.Empty).Replace("'", "''");
+        int pid = Environment.ProcessId;
+        string script = $"while (Get-Process -Id {pid} -ErrorAction SilentlyContinue) {{ Start-Sleep -Milliseconds 300 }}; Start-Process '{exe}'";
+        var psi = new ProcessStartInfo("powershell.exe", $"-NoProfile -WindowStyle Hidden -Command \"{script}\"")
+        {
+            UseShellExecute = false,
+            CreateNoWindow = true,
+        };
+        Process.Start(psi);
+        Application.Current.Shutdown();
+    }
 
     private void HideButton_Click(object sender, RoutedEventArgs e) => SetState(IslandState.Hidden);
 

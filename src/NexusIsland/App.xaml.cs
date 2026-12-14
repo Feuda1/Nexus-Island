@@ -39,6 +39,15 @@ public partial class App : Application
             return;
         }
 
+        // UPD-1 crash-loop guard: if the previous first run of a new version died
+        // before the window loaded, files were restored from backup — exit now so
+        // the next launch runs the known-good build instead of crashing again.
+        if (new UpdateService().StartupGuard() is UpdateStartupGuardResult.RestoredAfterCrash or UpdateStartupGuardResult.RestoreFailed)
+        {
+            Shutdown();
+            return;
+        }
+
         try
         {
             _window = new MainWindow();

@@ -78,6 +78,7 @@
             <Grid x:Name="ExpandedPanel" Visibility="Collapsed">
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
                     <RowDefinition Height="*" />
                 </Grid.RowDefinitions>
 
@@ -121,9 +122,20 @@
                     </Button>
                 </Grid>
 
-                <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
-                              Margin="6,0,6,10" PreviewMouseWheel="ScrollViewer_PreviewMouseWheel">
-                    <StackPanel Margin="6,2,6,0">
+                <!-- Page tabs: the expanded panel is a set of sub-island pages, no scrolling through cards -->
+                <WrapPanel x:Name="PageNavPanel" Grid.Row="1" Margin="16,0,10,8">
+                    <Button Content="Главная" Tag="PageHome" Click="PageNav_Click" Style="{StaticResource IconButton}" Width="66" Height="24" FontSize="11" />
+                    <Button Content="Разработка" Tag="DevCard" Click="PageNav_Click" Style="{StaticResource IconButton}" Width="90" Height="24" FontSize="11" Margin="4,0,0,0" />
+                    <Button Content="AI" Tag="AiCard" Click="PageNav_Click" Style="{StaticResource IconButton}" Width="34" Height="24" FontSize="11" Margin="4,0,0,0" />
+                    <Button Content="Поиск" Tag="LauncherCard" Click="PageNav_Click" Style="{StaticResource IconButton}" Width="56" Height="24" FontSize="11" Margin="4,0,0,0" />
+                    <Button Content="Буфер" Tag="ClipboardCard" Click="PageNav_Click" Style="{StaticResource IconButton}" Width="58" Height="24" FontSize="11" Margin="4,0,0,0" />
+                    <Button Content="Уведомл." Tag="NotificationsCard" Click="PageNav_Click" Style="{StaticResource IconButton}" Width="68" Height="24" FontSize="11" Margin="4,0,0,0" />
+                    <Button Content="Настройки" Tag="SettingsCard" Click="PageNav_Click" Style="{StaticResource IconButton}" Width="80" Height="24" FontSize="11" Margin="4,0,0,0" />
+                    <Button Content="Обновления" Tag="UpdatesCard" Click="PageNav_Click" Style="{StaticResource IconButton}" Width="86" Height="24" FontSize="11" Margin="4,0,0,0" />
+                </WrapPanel>
+
+                <Grid Grid.Row="2" Margin="12,2,12,10">
+                    <StackPanel x:Name="PageHome">
 
                         <!-- Now Playing -->
                         <Border x:Name="MediaCard" Style="{StaticResource SectionCard}" Margin="0,0,0,10">
@@ -193,7 +205,7 @@
                         </Border>
 
                         <!-- System -->
-                        <Border Style="{StaticResource SectionCard}" Margin="0,0,0,10">
+                        <Border x:Name="SystemCard" Style="{StaticResource SectionCard}" Margin="0,0,0,10">
                             <StackPanel>
                                 <TextBlock Text="Система" Style="{StaticResource Text.Caption}" FontWeight="SemiBold"
                                            Margin="0,0,0,8" />
@@ -228,8 +240,10 @@
                             </StackPanel>
                         </Border>
 
+                    </StackPanel>
+
                         <!-- Development (DEV-1): real project state from the repo -->
-                        <Border Style="{StaticResource SectionCard}" Margin="0,0,0,10">
+                        <Border x:Name="DevCard" Style="{StaticResource SectionCard}" Visibility="Collapsed">
                             <StackPanel>
                                 <TextBlock Text="Разработка Nexus Island" Style="{StaticResource Text.Caption}"
                                            FontWeight="SemiBold" Margin="0,0,0,8" />
@@ -244,7 +258,7 @@
                         </Border>
 
                         <!-- AI assistant (AI-1): explicit user prompt only; key in DPAPI -->
-                        <Border Style="{StaticResource SectionCard}" Margin="0,0,0,10">
+                        <Border x:Name="AiCard" Style="{StaticResource SectionCard}" Visibility="Collapsed">
                             <StackPanel>
                                 <TextBlock Text="AI-ассистент" Style="{StaticResource Text.Caption}"
                                            FontWeight="SemiBold" Margin="0,0,0,8" />
@@ -306,7 +320,7 @@
                         </Border>
 
                         <!-- Launcher -->
-                        <Border Style="{StaticResource SectionCard}" Margin="0,0,0,10">
+                        <Border x:Name="LauncherCard" Style="{StaticResource SectionCard}" Visibility="Collapsed">
                             <StackPanel>
                                 <TextBlock Text="Запуск приложений" Style="{StaticResource Text.Caption}"
                                            FontWeight="SemiBold" Margin="0,0,0,8" />
@@ -328,7 +342,7 @@
                         </Border>
 
                         <!-- Clipboard -->
-                        <Border Style="{StaticResource SectionCard}" Margin="0,0,0,10">
+                        <Border x:Name="ClipboardCard" Style="{StaticResource SectionCard}" Visibility="Collapsed">
                             <StackPanel>
                                 <Grid>
                                     <TextBlock Text="Буфер обмена" Style="{StaticResource Text.Caption}" FontWeight="SemiBold"
@@ -340,14 +354,16 @@
                                               Data="{StaticResource Icon.Trash}" />
                                     </Button>
                                 </Grid>
-                                <StackPanel x:Name="ClipboardList" Margin="0,6,0,0" />
+                                <ScrollViewer MaxHeight="430" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Margin="0,6,0,0">
+                                    <StackPanel x:Name="ClipboardList" />
+                                </ScrollViewer>
                                 <TextBlock x:Name="ClipboardEmpty" Style="{StaticResource Text.Secondary}"
                                            Text="История пуста. Скопируйте текст или изображение — оно появится здесь." TextWrapping="Wrap" />
                             </StackPanel>
                         </Border>
 
                         <!-- Notifications -->
-                        <Border Style="{StaticResource SectionCard}" Margin="0,0,0,10">
+                        <Border x:Name="NotificationsCard" Style="{StaticResource SectionCard}" Visibility="Collapsed">
                             <StackPanel>
                                 <TextBlock Text="Уведомления" Style="{StaticResource Text.Caption}" FontWeight="SemiBold" />
                                 <StackPanel x:Name="NotificationList" Margin="0,6,0,0" />
@@ -357,7 +373,7 @@
                         </Border>
 
                         <!-- Settings -->
-                        <Border Style="{StaticResource SectionCard}">
+                        <Border x:Name="SettingsCard" Style="{StaticResource SectionCard}" Visibility="Collapsed">
                             <StackPanel>
                                 <TextBlock Text="Настройки" Style="{StaticResource Text.Caption}" FontWeight="SemiBold" Margin="0,0,0,10" />
 
@@ -435,6 +451,30 @@
                                 </StackPanel>
                                 <TextBlock Style="{StaticResource Text.Caption}" Margin="0,10,0,0"
                                            Text="Ctrl+Alt+N — показать/скрыть · Ctrl+Alt+Space — панель · Ctrl+Alt+H — скрыть" />
+                            </StackPanel>
+                        </Border>
+
+                        <!-- Updates + isolated modules: own page so Settings fits without scrolling -->
+                        <Border x:Name="UpdatesCard" Style="{StaticResource SectionCard}" Visibility="Collapsed">
+                            <StackPanel>
+                                <TextBlock Text="Обновления и модули" Style="{StaticResource Text.Caption}" FontWeight="SemiBold" Margin="0,0,0,10" />
+                                <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
+                                    <Button x:Name="UpdStableButton" Content="Стабильная" Tag="Stable" Click="UpdateChannelButton_Click"
+                                            Style="{StaticResource IconButton}" Width="96" Height="28" />
+                                    <Button x:Name="UpdPreviewButton" Content="Превью" Tag="Preview" Click="UpdateChannelButton_Click"
+                                            Style="{StaticResource IconButton}" Width="80" Height="28" Margin="6,0,0,0" />
+                                    <Button x:Name="UpdDevButton" Content="Разработка" Tag="Dev" Click="UpdateChannelButton_Click"
+                                            Style="{StaticResource IconButton}" Width="104" Height="28" Margin="6,0,0,0" />
+                                </StackPanel>
+                                <StackPanel Orientation="Horizontal">
+                                    <Button x:Name="UpdCheckButton" Content="Проверить" Click="UpdCheck_Click"
+                                            Style="{StaticResource IconButton}" Width="100" Height="28" />
+                                    <Button x:Name="UpdApplyButton" Content="Применить и перезапуск" Click="UpdApply_Click" Visibility="Collapsed"
+                                            Style="{StaticResource IconButton}" Width="176" Height="28" Margin="8,0,0,0" />
+                                    <Button x:Name="UpdRollbackButton" Content="Откатить" Click="UpdRollback_Click" Visibility="Collapsed"
+                                            Style="{StaticResource IconButton}" Width="92" Height="28" Margin="8,0,0,0" />
+                                </StackPanel>
+                                <TextBlock x:Name="UpdStatus" Style="{StaticResource Text.Caption}" Margin="0,6,0,0" TextWrapping="Wrap" Text="" />
 
                                 <TextBlock Text="Изолированные модули" Style="{StaticResource Text.Secondary}" Margin="0,14,0,4" />
                                 <StackPanel x:Name="IsolatedModulesList" />
@@ -442,9 +482,7 @@
                                            Text="Нет модулей в %APPDATA%\NexusIsland\modules" TextWrapping="Wrap" />
                             </StackPanel>
                         </Border>
-
-                    </StackPanel>
-                </ScrollViewer>
+                </Grid>
             </Grid>
         </Grid>
     </Border>

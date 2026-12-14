@@ -46,6 +46,9 @@ public sealed class IslandSettings
     /// <summary>AI model id (AI-1).</summary>
     public string AiModel { get; set; } = AiChatConfig.DefaultModel;
 
+    /// <summary>Update channel (UPD-1): which manifest.json the updater follows.</summary>
+    public UpdateChannel UpdateChannel { get; set; } = UpdateChannel.Stable;
+
     /// <summary>Returns a copy with every value forced into its valid range.</summary>
     public IslandSettings Sanitized()
     {
@@ -69,6 +72,7 @@ public sealed class IslandSettings
             DisabledIsolatedModules = DisabledIsolatedModules?.Where(p => !string.IsNullOrWhiteSpace(p)).Distinct().ToList() ?? new(),
             AiBaseUrl = SanitizedAiBaseUrl(),
             AiModel = string.IsNullOrWhiteSpace(AiModel) ? AiChatConfig.DefaultModel : AiModel.Trim(),
+            UpdateChannel = Enum.IsDefined(UpdateChannel) ? UpdateChannel : UpdateChannel.Stable,
         };
     }
 
