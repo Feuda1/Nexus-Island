@@ -948,6 +948,9 @@ public partial class MainWindow : Window
             DndCheckBox.IsChecked = _settings.DoNotDisturb;
             AutoStartCheckBox.IsChecked = _settings.AutoStart;
             ClipboardCheckBox.IsChecked = _settings.ClipboardHistoryEnabled;
+            FullscreenCheckBox.IsChecked = _settings.HideOnFullscreen;
+            CpuThresholdSlider.Value = _settings.CpuWarningThreshold;
+            CpuThresholdLabel.Text = _settings.CpuWarningThreshold <= 0 ? "выкл" : $"{_settings.CpuWarningThreshold:0}%";
             UpdateDndIcon();
             UpdateThemeButtons();
             RefreshMonitorUi();
@@ -1104,9 +1107,11 @@ public partial class MainWindow : Window
         {
             var monitors = MonitorPlacement.GetMonitors(this);
             if (monitors.Count <= 1) return;
-            int next = Math.Clamp(_settings.MonitorIndex + delta, 0, monitors.Count - 1);
-            if (next == _settings.MonitorIndex) return;
-            _settings.MonitorIndex = next;
+            // Normalize first: a stale index (5 with 2 monitors) must step from the
+            // clamped value the user sees, not from the raw persisted one.
+            int current = Math.Clamp(_settings.MonitorIndex, 0, monitors.Count - 1);
+            int next = Math.Clamp(current + delta, 0, monitors.Count - 1);
+            _settings.MonitorIndex = next; // persist normalization even when unchanged
             SaveSettings();
             RefreshMonitorUi();
             UpdateSettingsMeta();
@@ -1122,6 +1127,28 @@ public partial class MainWindow : Window
     {
         if (_loadingSettings) return;
         SetDoNotDisturb(DndCheckBox.IsChecked == true);
+    }
+
+    private void FullscreenCheckBox_Click(object sender, RoutedEventArgs e)
+    {
+        if (_loadingSettings) return;
+        _settings.HideOnFullscreen = FullscreenCheckBox.IsChecked == true;
+        SaveSettings();
+        if (!_settings.HideOnFullscreen && _hiddenByFullscreen)
+        {
+            _hiddenByFullscreen = false;
+            Show();
+            Win32.ApplyIslandStyle(this);
+            Reposition(animate: false);
+        }
+    }
+
+    private void CpuThresholdSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (_loadingSettings || CpuThresholdLabel is null) return;
+        _settings.CpuWarningThreshold = e.NewValue;
+        CpuThresholdLabel.Text = e.NewValue <= 0 ? "выкл" : $"{e.NewValue:0}%";
+        SaveSettings();
     }
 
     private void ClipboardCheckBox_Click(object sender, RoutedEventArgs e)
@@ -1218,7 +1245,12 @@ public partial class MainWindow : Window
 
     private void OnDisplaySettingsChanged(object? sender, EventArgs e)
     {
-        Dispatcher.InvokeAsync(() => Reposition(animate: false));
+        Dispatcher.InvokeAsync(() =>
+        {
+            Reposition(animate: false);
+            RefreshMonitorUi(); // hot-plug/unplug must update the picker immediately
+            UpdateSettingsMeta();
+        });
     }
 }
 

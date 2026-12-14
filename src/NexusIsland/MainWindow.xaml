@@ -337,6 +337,17 @@
                                 </StackPanel>
                                 <CheckBox x:Name="ClipboardCheckBox" Content="История буфера обмена" Foreground="{DynamicResource TextPrimaryBrush}"
                                           Click="ClipboardCheckBox_Click" VerticalAlignment="Center" />
+                                <CheckBox x:Name="FullscreenCheckBox" Content="Скрывать в полноэкранных играх" Margin="0,6,0,0"
+                                          Foreground="{DynamicResource TextPrimaryBrush}" Click="FullscreenCheckBox_Click"
+                                          VerticalAlignment="Center" />
+
+                                <Grid Margin="0,10,0,2">
+                                    <TextBlock Text="Предупреждение при CPU выше" Style="{StaticResource Text.Secondary}" />
+                                    <TextBlock x:Name="CpuThresholdLabel" Style="{StaticResource Text.Secondary}" HorizontalAlignment="Right" />
+                                </Grid>
+                                <Slider x:Name="CpuThresholdSlider" Style="{StaticResource NexusSlider}" Minimum="0" Maximum="100"
+                                        Margin="0,0,0,2" IsMoveToPointEnabled="True" ValueChanged="CpuThresholdSlider_ValueChanged" />
+                                <TextBlock Style="{StaticResource Text.Caption}" Text="0% — предупреждения выключены" />
 
                                 <TextBlock x:Name="SettingsMeta" Style="{StaticResource Text.Caption}" Margin="0,12,0,0" TextWrapping="Wrap" />
                                 <StackPanel Orientation="Horizontal" Margin="0,10,0,0">

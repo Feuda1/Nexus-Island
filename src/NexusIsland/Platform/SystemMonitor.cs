@@ -46,6 +46,7 @@ internal sealed class SystemMonitor : IDisposable
     private GpuPdh? _gpuPdh;
     private long _gpuSampleCount;
     private long _gpuLastOpenAttempt = long.MinValue / 2;
+    private long _gpuOpenedAtSample;
 
     public SystemSnapshot Sample()
     {
@@ -190,10 +191,23 @@ internal sealed class SystemMonitor : IDisposable
             lock (_counterGate)
             {
                 _gpuSampleCount++;
-                if (_gpuPdh is null && _gpuSampleCount - _gpuLastOpenAttempt >= 30)
+                // Open when missing (retry every ~30 samples for transient failures),
+                // refresh every ~60 samples (GPU Engine instances are created lazily
+                // per process — a cached list would miss later workloads), and reopen
+                // immediately when collection keeps failing (driver reset/TDR).
+                bool needOpen = _gpuPdh is null && _gpuSampleCount - _gpuLastOpenAttempt >= 30;
+                bool needRefresh = _gpuPdh is not null
+                    && (_gpuSampleCount - _gpuOpenedAtSample >= 60
+                        || _gpuPdh.ConsecutiveCollectFailures >= 3);
+                if (needOpen || needRefresh)
                 {
                     _gpuLastOpenAttempt = _gpuSampleCount;
+                    _gpuPdh?.Dispose();
                     _gpuPdh = GpuPdh.TryOpen();
+                    if (_gpuPdh is not null)
+                    {
+                        _gpuOpenedAtSample = _gpuSampleCount;
+                    }
                 }
 
                 return _gpuPdh?.SampleMaxPercent();
@@ -294,9 +308,11 @@ internal sealed class GpuPdh : IDisposable
     /// <returns>null when PDH/GPU counters are unavailable (caller then stays "—").</returns>
     public static GpuPdh? TryOpen()
     {
+        IntPtr query = IntPtr.Zero;
+        bool handedOff = false;
         try
         {
-            if (PdhOpenQueryW(IntPtr.Zero, IntPtr.Zero, out var query) != 0 || query == IntPtr.Zero)
+            if (PdhOpenQueryW(IntPtr.Zero, IntPtr.Zero, out query) != 0 || query == IntPtr.Zero)
             {
                 FileLogger.Write("gpu pdh: PdhOpenQuery failed");
                 return null;
@@ -306,8 +322,7 @@ internal sealed class GpuPdh : IDisposable
             if (paths.Count == 0)
             {
                 FileLogger.Write("gpu pdh: no GPU Engine instances found");
-                PdhCloseQuery(query);
-                return null;
+                return null; // finally closes the query
             }
 
             var counters = new List<IntPtr>();
@@ -321,16 +336,24 @@ internal sealed class GpuPdh : IDisposable
 
             if (counters.Count == 0)
             {
-                PdhCloseQuery(query);
-                return null;
+                return null; // finally closes the query
             }
 
-            return new GpuPdh(query, counters);
+            var result = new GpuPdh(query, counters);
+            handedOff = true;
+            return result;
         }
         catch (Exception ex)
         {
             FileLogger.Write($"gpu pdh open failed: {ex.Message}");
             return null;
+        }
+        finally
+        {
+            if (!handedOff && query != IntPtr.Zero)
+            {
+                PdhCloseQuery(query); // no leak on any failure path
+            }
         }
     }
 
@@ -339,47 +362,67 @@ internal sealed class GpuPdh : IDisposable
 
     private static List<string> ExpandWildcard(string wildcardPath)
     {
+        // Bounded retry: a new GPU Engine instance appearing between the sizing
+        // and fill calls makes the fill return PDH_MORE_DATA with a bigger length.
         uint length = 0;
-        uint status = PdhExpandWildCardPathW(null, wildcardPath, null, ref length, 0);
-        if (status != PDH_MORE_DATA || length == 0)
+        char[]? buffer = null;
+        for (int attempt = 0; attempt < 3; attempt++)
         {
-            FileLogger.Write($"gpu pdh: expand sizing status=0x{status:X8} len={length}");
-            return new List<string>();
-        }
-
-        var buffer = new char[length];
-        status = PdhExpandWildCardPathW(null, wildcardPath, buffer, ref length, 0);
-        if (status != 0)
-        {
-            FileLogger.Write($"gpu pdh: expand status=0x{status:X8}");
-            return new List<string>();
-        }
-
-        var result = new List<string>();
-        int start = 0;
-        for (int i = 0; i < buffer.Length; i++)
-        {
-            if (buffer[i] == '\0')
+            uint status = PdhExpandWildCardPathW(null, wildcardPath, buffer, ref length, 0);
+            if (status == PDH_MORE_DATA)
             {
-                if (i > start)
-                {
-                    result.Add(new string(buffer, start, i - start));
-                }
-
-                start = i + 1;
+                if (length == 0) break;
+                buffer = new char[length];
+                continue;
             }
+
+            if (status != 0 || buffer is null)
+            {
+                FileLogger.Write($"gpu pdh: expand status=0x{status:X8} len={length}");
+                return new List<string>();
+            }
+
+            var result = new List<string>();
+            int start = 0;
+            for (int i = 0; i < buffer.Length; i++)
+            {
+                if (buffer[i] == '\0')
+                {
+                    if (i > start)
+                    {
+                        result.Add(new string(buffer, start, i - start));
+                    }
+
+                    start = i + 1;
+                }
+            }
+
+            return result;
         }
 
-        return result;
+        FileLogger.Write("gpu pdh: expand did not converge after 3 attempts");
+        return new List<string>();
     }
+
+    /// <summary>Consecutive PdhCollectQueryData failures (caller reopens at >= 3).</summary>
+    public int ConsecutiveCollectFailures { get; private set; }
 
     /// <returns>Max utilization across engines, or null when data is not yet valid.</returns>
     public double? SampleMaxPercent()
     {
-        if (PdhCollectQueryData(_query) != 0)
+        uint collectStatus = PdhCollectQueryData(_query);
+        if (collectStatus != 0)
         {
+            ConsecutiveCollectFailures++;
+            if (ConsecutiveCollectFailures is 1 or 30)
+            {
+                FileLogger.Write($"gpu pdh: collect failed status=0x{collectStatus:X8} (streak {ConsecutiveCollectFailures})");
+            }
+
             return null;
         }
+
+        ConsecutiveCollectFailures = 0;
 
         double max = 0;
         bool any = false;
