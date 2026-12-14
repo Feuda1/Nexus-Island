@@ -58,16 +58,23 @@ internal sealed class SettingsStore
     }
 }
 
-/// <summary>Clipboard persistence (JSON). Retention pruning happens in Core.</summary>
+/// <summary>Legacy clipboard JSON persistence. Only used for one-time migration into SQLite (DB-1).</summary>
 internal sealed class ClipboardStore
 {
+    private readonly string _path;
+
+    public ClipboardStore(string? path = null)
+    {
+        _path = path ?? AppPaths.ClipboardFile;
+    }
+
     public void Save(ClipboardHistory history)
     {
         try
         {
-            Directory.CreateDirectory(AppPaths.Root);
+            Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
             var options = new JsonSerializerOptions { WriteIndented = false };
-            File.WriteAllText(AppPaths.ClipboardFile, JsonSerializer.Serialize(history.Entries, options));
+            File.WriteAllText(_path, JsonSerializer.Serialize(history.Entries, options));
         }
         catch (Exception ex)
         {
@@ -79,9 +86,9 @@ internal sealed class ClipboardStore
     {
         try
         {
-            if (File.Exists(AppPaths.ClipboardFile))
+            if (File.Exists(_path))
             {
-                var list = JsonSerializer.Deserialize<List<ClipboardEntry>>(File.ReadAllText(AppPaths.ClipboardFile));
+                var list = JsonSerializer.Deserialize<List<ClipboardEntry>>(File.ReadAllText(_path));
                 return list ?? new List<ClipboardEntry>();
             }
         }

@@ -3,6 +3,11 @@ bin/
 obj/
 artifacts/*.tmp
 
+# Local SQLite databases
+*.db
+*.db-wal
+*.db-shm
+
 # User data / logs (never commit)
 development/.iteration.lock
 development/STOP
@@ -14,3 +19,6 @@ development/STOP
 .idea/
 Thumbs.db
 Desktop.ini
+
+# Claude Code session-local
+.claude/

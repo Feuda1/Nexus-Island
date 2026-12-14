@@ -43,20 +43,24 @@ internal sealed class MediaModule : IIslandModule
 internal sealed class ClipboardModule : IIslandModule
 {
     public ClipboardHistory History { get; } = new();
-    public ClipboardStore Store { get; } = new();
+    public SqliteStorage Storage { get; } = new();
 
     public ModuleManifest Manifest { get; } = new(
         "nexus.clipboard", "Clipboard Manager", "0.1.0",
-        "Bounded text clipboard history with pinning and retention.",
+        "Bounded text clipboard history with pinning and retention (SQLite).",
         Array.Empty<string>(),
-        new[] { "clipboard.read.own-process" });
+        new[] { "clipboard.read.own-process", "storage.sqlite" });
 
     public void Initialize(IServiceProvider services)
     {
-        History.Restore(Store.Load());
+        History.Restore(Storage.LoadClipboard());
     }
 
-    public void Shutdown() => Store.Save(History);
+    /// <summary>Persists current history (full rewrite in a transaction).</summary>
+    public bool Save() => Storage.SaveClipboard(History.Entries);
+
+    // MainWindow saves explicitly during shutdown; nothing to flush here.
+    public void Shutdown() { }
 }
 
 internal sealed class LauncherModule : IIslandModule

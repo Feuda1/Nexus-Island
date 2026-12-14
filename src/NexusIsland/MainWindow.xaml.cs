@@ -39,7 +39,8 @@ public partial class MainWindow : Window
     };
 
     private readonly SettingsStore _settingsStore = new();
-    private readonly ClipboardStore _clipboardStore = new();
+    /// <summary>Shared SQLite storage (clipboard module owns the instance).</summary>
+    private SqliteStorage Db => _clipboardModule.Storage;
     private IslandSettings _settings = new();
 
     private readonly SystemModule _systemModule = new();
@@ -83,7 +84,10 @@ public partial class MainWindow : Window
         _registry.Register(_launcherModule);
         _registry.Register(_notificationsModule);
 
-        _clipboardModule.History.PruneOlderThan(DateTimeOffset.Now, _settings.ClipboardRetentionDaysCount);
+        if (_clipboardModule.History.PruneOlderThan(DateTimeOffset.Now, _settings.ClipboardRetentionDaysCount) > 0)
+        {
+            _clipboardModule.Save(); // persist pruning immediately (migration already saved in Load)
+        }
 
         SourceInitialized += OnSourceInitialized;
         Loaded += OnLoaded;
@@ -137,7 +141,8 @@ public partial class MainWindow : Window
         _mediaModule.Service.Changed += (_, _) => Dispatcher.InvokeAsync(RefreshMediaAsync);
         _ = RefreshMediaAsync();
 
-        PushNotification("Nexus Island", "Остров активен. Ctrl+Alt+Space — панель, Ctrl+Alt+N — скрыть/показать.", NotificationPriority.Low);
+        _notificationsModule.Items.AddRange(Db.LoadNotifications());
+        PushNotification("Nexus Island", "Остров активен. Ctrl+Alt+Space — панель, Ctrl+Alt+N — скрыть/показать.", NotificationPriority.Low, persist: false);
     }
 
     public void ShutdownCleanly()
@@ -156,7 +161,7 @@ public partial class MainWindow : Window
         }
 
         _settingsStore.Save(_settings);
-        _clipboardStore.Save(_clipboardModule.History);
+        _clipboardModule.Save();
         _registry.ShutdownAll();
         SystemEventsPowerUnsubscribe();
     }
@@ -432,7 +437,7 @@ public partial class MainWindow : Window
 
             if (_clipboardModule.History.Add(text))
             {
-                _clipboardStore.Save(_clipboardModule.History);
+                _clipboardModule.Save();
                 if (_state == IslandState.Expanded) RefreshClipboardUi();
             }
         }
@@ -838,7 +843,7 @@ public partial class MainWindow : Window
         pinButton.Click += (_, _) =>
         {
             _clipboardModule.History.TogglePin(entry.Id);
-            _clipboardStore.Save(_clipboardModule.History);
+            _clipboardModule.Save();
             RefreshClipboardUi();
         };
 
@@ -879,16 +884,20 @@ public partial class MainWindow : Window
     private void ClearClipboard_Click(object sender, RoutedEventArgs e)
     {
         _clipboardModule.History.ClearUnpinned();
-        _clipboardStore.Save(_clipboardModule.History);
+        _clipboardModule.Save();
         RefreshClipboardUi();
     }
 
     // ---------------------------------------------------------------- notifications
 
-    public void PushNotification(string title, string body, NotificationPriority priority = NotificationPriority.Normal)
+    public void PushNotification(string title, string body, NotificationPriority priority = NotificationPriority.Normal, bool persist = true)
     {
         var notification = new IslandNotification(title, body, priority);
         _notificationsModule.Items.Insert(0, notification);
+        if (persist)
+        {
+            Db.AppendNotification(notification);
+        }
         if (_notificationsModule.Items.Count > 30)
         {
             _notificationsModule.Items.RemoveAt(_notificationsModule.Items.Count - 1);

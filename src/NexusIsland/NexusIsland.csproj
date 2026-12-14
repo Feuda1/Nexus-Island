@@ -20,6 +20,8 @@
          avoids WPF/WinForms type-name collisions (Button, Clipboard, Path, ...). -->
     <Using Remove="System.Windows.Forms" />
     <Using Remove="System.Drawing" />
+    <PackageReference Include="Microsoft.Data.Sqlite" Version="8.0.10" />
     <ProjectReference Include="..\Nexus.Core\Nexus.Core.csproj" />
+    <InternalsVisibleTo Include="Nexus.Tests" />
   </ItemGroup>
 </Project>

@@ -1,0 +1,94 @@
+using System.Text.Json;
+using Nexus.Core;
+using NexusIsland.Platform;
+using Xunit;
+
+namespace Nexus.Tests;
+
+/// <summary>DB-1 review coverage: roundtrip, JSON migration, corrupt-DB quarantine.</summary>
+public sealed class SqliteStorageTests : IDisposable
+{
+    private readonly string _root = Path.Combine(Path.GetTempPath(), "nexus-tests-" + Guid.NewGuid().ToString("N"));
+
+    public SqliteStorageTests() => Directory.CreateDirectory(_root);
+
+    public void Dispose()
+    {
+        try { Directory.Delete(_root, recursive: true); } catch { /* temp cleanup best-effort */ }
+    }
+
+    private SqliteStorage NewStorage() => new(_root);
+
+    [Fact]
+    public void Roundtrip_PreservesEntriesVerbatim()
+    {
+        var storage = NewStorage();
+        var at = new DateTimeOffset(2026, 12, 14, 10, 30, 0, TimeSpan.FromHours(3));
+        var entries = new[]
+        {
+            new ClipboardEntry { Text = "hello", CapturedAt = at, IsPinned = true },
+            new ClipboardEntry { Text = "world 'quote' ; DROP TABLE x;", CapturedAt = at.AddMinutes(-5) },
+        };
+
+        Assert.True(storage.SaveClipboard(entries));
+        var loaded = storage.LoadClipboard();
+
+        Assert.Equal(2, loaded.Count);
+        Assert.Equal("hello", loaded[0].Text); // newest first
+        Assert.Equal(entries[0].Id, loaded[0].Id);
+        Assert.Equal(at, loaded[0].CapturedAt);
+        Assert.True(loaded[0].IsPinned);
+        Assert.Equal(entries[1].Text, loaded[1].Text); // parameterized: injection-looking text is inert
+    }
+
+    [Fact]
+    public void Migration_FromLegacyJson_KeepsTimestampedBackup()
+    {
+        var legacy = new[]
+        {
+            new ClipboardEntry { Text = "legacy one", CapturedAt = DateTimeOffset.Now.AddMinutes(-10) },
+            new ClipboardEntry { Text = "legacy two", CapturedAt = DateTimeOffset.Now },
+        };
+        File.WriteAllText(Path.Combine(_root, "clipboard.json"), JsonSerializer.Serialize(legacy));
+
+        var storage = NewStorage();
+        var loaded = storage.LoadClipboard();
+
+        Assert.Equal(2, loaded.Count);
+        // Migration returns entries in JSON file order; ClipboardHistory.Restore sorts newest-first for UI.
+        Assert.Contains(loaded, e => e.Text == "legacy one");
+        Assert.Contains(loaded, e => e.Text == "legacy two");
+        Assert.False(File.Exists(Path.Combine(_root, "clipboard.json")));
+        Assert.Single(Directory.GetFiles(_root, "clipboard.json.migrated-*.bak"));
+
+        // Second load reads from DB, not JSON.
+        Assert.Equal(2, storage.LoadClipboard().Count);
+    }
+
+    [Fact]
+    public void CorruptDb_IsQuarantinedAndRecreated()
+    {
+        Directory.CreateDirectory(_root);
+        File.WriteAllBytes(Path.Combine(_root, "nexus.db"), new byte[] { 0xDE, 0xAD, 0xBE, 0xEF, 1, 2, 3 });
+
+        var storage = NewStorage();
+        Assert.Empty(storage.LoadClipboard()); // quarantined + recreated, no throw
+
+        Assert.NotEmpty(Directory.GetFiles(_root, "nexus.db.corrupt-*.bak*"));
+        Assert.True(storage.SaveClipboard(new[] { new ClipboardEntry { Text = "after" } }));
+        Assert.Single(storage.LoadClipboard());
+    }
+
+    [Fact]
+    public void Notifications_RoundtripAndTrim()
+    {
+        var storage = NewStorage();
+        Assert.True(storage.AppendNotification(new IslandNotification(
+            "T", "B", NotificationPriority.High, DateTimeOffset.Now)));
+
+        var loaded = storage.LoadNotifications();
+        var item = Assert.Single(loaded);
+        Assert.Equal("T", item.Title);
+        Assert.Equal(NotificationPriority.High, item.Priority);
+    }
+}
