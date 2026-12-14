@@ -2010,6 +2010,7 @@ public partial class MainWindow : Window
             RefreshUpdUi();
             UpdateDndIcon();
             UpdateThemeButtons();
+            RefreshAccentPresetChips();
             RefreshMonitorUi();
             UpdateSettingsMeta();
             TrayMenuStateChanged?.Invoke(_settings.DoNotDisturb, _settings.FocusMode);
@@ -2075,7 +2076,47 @@ public partial class MainWindow : Window
         }
 
         merged.Insert(0, themeDict);
+        ApplyAccentPreset();
         UpdateThemeButtons();
+    }
+
+    /// <summary>
+    /// CUST-1: applies the selected accent preset as a small override
+    /// dictionary that shadows the theme's AccentBrush. The default preset
+    /// removes the override so the theme token stays the single source
+    /// (per-theme accent: Dark #5E9BFF, Light #0A6CFF).
+    /// </summary>
+    private void ApplyAccentPreset()
+    {
+        var merged = Resources.MergedDictionaries;
+        for (int i = merged.Count - 1; i >= 0; i--)
+        {
+            if (merged[i].Source is null && merged[i].Contains("AccentBrush"))
+            {
+                merged.RemoveAt(i);
+            }
+        }
+
+        AccentPreset preset = AccentPresets.ById(_settings.AccentPresetId);
+        if (string.Equals(preset.Id, AccentPresets.DefaultId, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        var accent = (System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString(preset.ArgbHex);
+        var frozenAccent = new System.Windows.Media.SolidColorBrush(accent);
+        frozenAccent.Freeze();
+
+        // Only AccentBrush is consumed today (every consumer uses
+        // {DynamicResource AccentBrush}); theme dictionaries define
+        // AccentHoverColor but nothing references it — no hover override.
+        var overrides = new ResourceDictionary
+        {
+            { "AccentBrush", frozenAccent },
+        };
+        // WPF searches merged dictionaries in reverse order (last wins), so
+        // the override must go LAST to shadow the theme's AccentBrush.
+        merged.Add(overrides);
     }
 
     private static bool IsWindowsDarkTheme()
@@ -2113,6 +2154,65 @@ public partial class MainWindow : Window
             _settings.Theme = theme;
             SaveSettings();
             ApplyTheme();
+        }
+    }
+
+    private void AccentPreset_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { Tag: string id })
+        {
+            return;
+        }
+
+        _settings.AccentPresetId = AccentPresets.ById(id).Id;
+        SaveSettings();
+        ApplyAccentPreset();
+        UpdateThemeButtons(); // active theme chip repaints with the new accent
+        // FindResource snapshots (frozen brushes) do not re-resolve like
+        // DynamicResource: repaint their owners explicitly.
+        UpdateDndIcon();
+        RefreshClipboardUi();
+        RefreshLauncherUi(SearchBox.Text ?? string.Empty);
+        RefreshAccentPresetChips();
+    }
+
+    private void RefreshAccentPresetChips()
+    {
+        AccentPresetPanel.Children.Clear();
+        var style = TryFindResource("IconButton") as Style;
+        foreach (AccentPreset preset in AccentPresets.All)
+        {
+            var chip = new Button
+            {
+                Content = preset.Name,
+                Tag = preset.Id,
+                Style = style,
+                Width = double.NaN,
+                MinWidth = 64,
+                Height = 26,
+                FontSize = 11,
+                Margin = new Thickness(0, 0, 6, 6),
+            };
+            if (string.Equals(preset.Id, _settings.AccentPresetId, StringComparison.OrdinalIgnoreCase))
+            {
+                chip.FontWeight = FontWeights.SemiBold;
+                try
+                {
+                    // The default preset has no override: paint from the
+                    // resolved theme accent so the chip matches Light theme too.
+                    chip.Foreground = string.Equals(preset.Id, AccentPresets.DefaultId, StringComparison.Ordinal)
+                        ? TryFindResource("AccentBrush") as Brush
+                        : new System.Windows.Media.SolidColorBrush(
+                            (System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString(preset.ArgbHex));
+                }
+                catch
+                {
+                    // Hex is compile-time constant in Core; a parse failure must never break settings UI.
+                }
+            }
+
+            chip.Click += AccentPreset_Click;
+            AccentPresetPanel.Children.Add(chip);
         }
     }
 

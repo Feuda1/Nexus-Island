@@ -443,6 +443,8 @@
                                     <Button x:Name="ThemeLightButton" Content="Светлая" Click="ThemeButton_Click" Tag="Light"
                                             Style="{StaticResource IconButton}" Width="64" Height="26" Margin="6,0,0,0" />
                                 </StackPanel>
+                                <TextBlock Text="Акцентный цвет" Style="{StaticResource Text.Secondary}" Margin="0,0,0,4" />
+                                <WrapPanel x:Name="AccentPresetPanel" Margin="0,0,0,10" />
 
                                 <Grid Margin="0,0,0,2">
                                     <TextBlock Text="Прозрачность" Style="{StaticResource Text.Secondary}" />

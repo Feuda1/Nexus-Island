@@ -63,6 +63,9 @@ public sealed class IslandSettings
     public int PomodoroShortBreakMinutes { get; set; } = 5;
     public int PomodoroLongBreakMinutes { get; set; } = 15;
 
+    /// <summary>Accent color preset id (CUST-1); unknown ids sanitize to the default.</summary>
+    public string AccentPresetId { get; set; } = AccentPresets.DefaultId;
+
     /// <summary>Scheduled Do-Not-Disturb window (AUTO-1), minutes of day 0..1439.
     /// Default off; when on, notifications stay silent inside the window even
     /// if the manual DoNotDisturb toggle is off.</summary>
@@ -94,6 +97,7 @@ public sealed class IslandSettings
             AiBaseUrl = SanitizedAiBaseUrl(),
             AiModel = string.IsNullOrWhiteSpace(AiModel) ? AiChatConfig.DefaultModel : AiModel.Trim(),
             AiPresetId = AiPresets.ById(AiPresetId).Id,
+            AccentPresetId = AccentPresets.ById(AccentPresetId).Id,
             AiHistoryEnabled = AiHistoryEnabled,
             UpdateChannel = Enum.IsDefined(UpdateChannel) ? UpdateChannel : UpdateChannel.Stable,
             AutoRestartIsolatedModules = AutoRestartIsolatedModules,
