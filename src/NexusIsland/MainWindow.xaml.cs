@@ -1443,14 +1443,16 @@ public partial class MainWindow : Window
         string? apiKey = _secretStore.TryLoad(AiKeyName);
         AiModelsButton.IsEnabled = false;
         AiModelsStatus.Text = "Запрашиваю модели…";
+        var latency = Stopwatch.StartNew();
         try
         {
             using var client = new AiChatClient(config);
             IReadOnlyList<string> ids = await client.ListModelIdsAsync(apiKey);
+            latency.Stop();
             _aiModels = ids.ToList();
             AiModelsStatus.Text = ids.Count == 0
-                ? "Эндпоинт не вернул модели"
-                : $"Модели эндпоинта: {ids.Count} (по умолчанию {AiChatConfig.DefaultModel})";
+                ? $"Эндпоинт не вернул модели · {latency.ElapsedMilliseconds} мс"
+                : $"Модели эндпоинта: {ids.Count} · {latency.ElapsedMilliseconds} мс (по умолчанию {AiChatConfig.DefaultModel})";
 
             bool switched = false;
             if (ids.Count > 0
