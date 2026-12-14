@@ -11,7 +11,7 @@ _Обновляется в конце каждой итерации. См. DEVEL
 ## Последняя успешная сборка
 
 - `dotnet build src/NexusIsland/NexusIsland.csproj -c Release` — успешно.
-- `dotnet test tests/Nexus.Tests` — **30/30 пройдено** (вкл. интеграцию SQLite и протокол модулей).
+- `dotnet test tests/Nexus.Tests` — **39/39 пройдено** (вкл. интеграцию SQLite и протокол модулей).
 - `scripts/dev-check.ps1` — ALL PASS (hover в одном прогоне дал flake по таймингу, повтор — PASS).
 
 ## Последняя завершённая задача
@@ -20,8 +20,8 @@ _Обновляется в конце каждой итерации. См. DEVEL
 
 ## Текущая задача
 
-- Итерация 9 (2026-12-15): DEV-1 — панель разработки внутри острова: парсеры PROJECT_STATE/BACKLOG/git-log в Nexus.Core, DevProjectService (поиск репозитория, git log read-only), карточка «Разработка» в expanded-панели с реальными данными.
-- Следующая по BACKLOG.md: AI-1, UPD-1.
+- Итерация 10 (2026-12-15): NET-1 (KI-5) — выбор активного сетевого интерфейса пробой инстансов каждые 30 сэмплов, NetworkInstanceSelector в Core со штрафом виртуальным; задача сначала делегировалась субагенту claude -p, но CLI в shell не залогинен (KI-6) — выполнена основной сессией по тому же ТЗ. Проверено: build, 39/39, dev-check PASS, в логе выбран живой Wi-Fi адаптер.
+- Следующая по BACKLOG.md: AI-1, UPD-1. Субагентные итерации — через fcc-claude (KI-6 решено, INFRA-1 DONE); run-iteration.ps1 -Agent предпочитает fcc-claude.
 
 ## Известные проблемы
 

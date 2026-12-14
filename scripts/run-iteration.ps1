@@ -62,11 +62,14 @@ update PROJECT_STATE.md / BACKLOG.md / CHANGELOG.md, then STOP. Do not commit;
 the orchestrator commits on green.
 "@
     $delay = [Math]::Min(60, [int][Math]::Pow(2, $Attempt) * 5)
+    # fcc-claude is the logged-in wrapper on this machine; plain `claude` is not
+    # authenticated in shell context (KI-6). Prefer fcc-claude when present.
+    $claudeCmd = if (Get-Command fcc-claude -ErrorAction SilentlyContinue) { "fcc-claude" } else { "claude" }
     for ($try = 1; $try -le $MaxAttempts; $try++) {
-        Write-Host "Agent attempt $try (model: $(if ($Model) { $Model } else { 'default' }))..."
-        $args = @("-p", $prompt)
+        Write-Host "Agent attempt $try via $claudeCmd (model: $(if ($Model) { $Model } else { 'default' }))..."
+        $args = @("-p", $prompt, "--permission-mode", "acceptEdits")
         if ($Model) { $args += @("--model", $Model) }
-        & claude @args
+        & $claudeCmd @args
         if ($LASTEXITCODE -eq 0) { return $true }
         Write-Warning "Agent failed (exit $LASTEXITCODE). Backing off ${delay}s..."
         Start-Sleep -Seconds $delay
@@ -96,9 +99,9 @@ try {
 
         $agentOk = $true
         if ($Agent) {
-            if (-not (Get-Command claude -ErrorAction SilentlyContinue)) {
-                Write-Host "claude CLI not found on PATH — cannot run agent iteration."
-                $lines += "- RESULT: claude CLI missing."
+            if (-not (Get-Command fcc-claude -ErrorAction SilentlyContinue) -and -not (Get-Command claude -ErrorAction SilentlyContinue)) {
+                Write-Host "No agent CLI found (fcc-claude/claude) — cannot run agent iteration."
+                $lines += "- RESULT: agent CLI missing."
                 $lines | Set-Content $report -Encoding UTF8
                 break
             }

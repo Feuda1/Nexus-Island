@@ -145,14 +145,25 @@ internal sealed class SystemMonitor : IDisposable
         return (pct, state);
     }
 
+    private string? _networkInstance;
+    private long _networkSampleCount;
+
     private (double DownMbps, double UpMbps) SampleNetwork()
     {
         lock (_counterGate)
         {
             try
             {
-                _networkDown ??= new PerformanceCounter("Network Interface", "Bytes Received/sec", GetActiveNicName());
-                _networkUp ??= new PerformanceCounter("Network Interface", "Bytes Sent/sec", GetActiveNicName());
+                _networkSampleCount++;
+                if (_networkInstance is null || _networkSampleCount % 30 == 0)
+                {
+                    RefreshNetworkInstance();
+                }
+
+                if (_networkInstance is null) return (0, 0);
+
+                _networkDown ??= new PerformanceCounter("Network Interface", "Bytes Received/sec", _networkInstance);
+                _networkUp ??= new PerformanceCounter("Network Interface", "Bytes Sent/sec", _networkInstance);
                 float downBytes = _networkDown.NextValue();
                 float upBytes = _networkUp.NextValue();
                 return (downBytes * 8 / 1_000_000.0, upBytes * 8 / 1_000_000.0);
@@ -164,18 +175,47 @@ internal sealed class SystemMonitor : IDisposable
         }
     }
 
-    private static string GetActiveNicName()
+    /// <summary>
+    /// Probes every NIC instance once and picks the traffic-carrying one via
+    /// <see cref="NetworkInstanceSelector"/> (NET-1/KI-5: the first instance is
+    /// often an idle virtual adapter). Switching instances disposes the old
+    /// counters so handles don't leak; PDH rate counters restart on the new
+    /// instance, so one sample may read 0 after a switch — acceptable.
+    /// </summary>
+    private void RefreshNetworkInstance()
     {
-        // First counter instance that exists; fall back to empty (shell shows 0).
         try
         {
             var category = new PerformanceCounterCategory("Network Interface");
             var instances = category.GetInstanceNames();
-            return instances.FirstOrDefault() ?? string.Empty;
+            if (instances.Length == 0) return;
+
+            var candidates = new List<(string Name, double Activity)>();
+            foreach (string name in instances)
+            {
+                try
+                {
+                    using var down = new PerformanceCounter("Network Interface", "Bytes Received/sec", name);
+                    using var up = new PerformanceCounter("Network Interface", "Bytes Sent/sec", name);
+                    double activity = down.NextValue() + up.NextValue();
+                    candidates.Add((name, activity));
+                }
+                catch { /* skip unreadable instance */ }
+            }
+
+            string? best = NetworkInstanceSelector.PickActive(candidates);
+            if (best is null || best == _networkInstance) return;
+
+            _networkInstance = best;
+            _networkDown?.Dispose();
+            _networkUp?.Dispose();
+            _networkDown = null;
+            _networkUp = null;
+            FileLogger.Write($"network: active instance -> {best}");
         }
         catch
         {
-            return string.Empty;
+            // Keep the previous instance/counters; retry next refresh window.
         }
     }
 

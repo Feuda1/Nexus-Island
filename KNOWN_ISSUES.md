@@ -22,7 +22,10 @@ _Дата проверки: 2026-12-14 (v0.1.0)._
 - `SHQueryUserNotificationState == QUNS_RUNNING_D3D_FULL_SCREEN` может держаться, пока D3D-приложение живёт в фоне (наблюдалось с Dota 2): остров скрывается и на рабочем столе.
 - **Действие:** при жалобах пользователя — дополнительное условие «окно приложения в форграунде», настройка уже есть (`HideOnFullscreen`).
 
-## KI-5. Сеть показывает 0.0 Mbps в покое
+## KI-5. Сеть показывала 0.0 Mbps в покое — ✅ решено NET-1 (итерация 10)
 
-- PerformanceCounter «Network Interface» со строгим именем инстанса находит первую сетевую карту; на машинах с виртуальными адаптерами (USB-мониторы, VPN) значение может быть от неактивного интерфейса.
-- **Действие:** выбирать инстанс с ненулевым трафиком/PhysicalAddress; покрыть тестом выборки в Core при рефакторинге.
+- Раньше брался первый инстанс «Network Interface» (часто простаивающий виртуальный адаптер). Теперь раз в 30 сэмплов пробуются все инстансы, активный выбирает `NetworkInstanceSelector` в Core (виртуальные — штраф 0.5x, туннель с реальным трафиком всё равно побеждает); при смене старые счётчики диспоузяся. Подтверждено логом: выбран Intel Wi-Fi 6E AX211.
+
+## KI-6. Claude CLI subagent iterations — ✅ решено через fcc-claude (итерация 10)
+
+- Plain `claude -p` fails in shell context («Not logged in»); the `fcc-claude` wrapper (~/.local/bin/fcc-claude, Claude Code 2.1.345) is authenticated and smoke-tested headless («OK» reply). `scripts/run-iteration.ps1 -Agent` now prefers fcc-claude. Direct claude.exe subagent attempts: don't use until /login for CLI profile.
