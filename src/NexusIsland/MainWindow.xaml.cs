@@ -664,8 +664,31 @@ public partial class MainWindow : Window
 
     // ---------------------------------------------------------------- timers
 
+    // Scheduled Do-Not-Disturb (AUTO-1): effective DND = manual toggle OR the
+    // active schedule window. The manual setting and tray checkbox keep their
+    // own meaning; the schedule only ever adds silence.
+    private bool _dndBySchedule;
+
+    private bool EffectiveDoNotDisturb => _settings.DoNotDisturb || _dndBySchedule;
+
+    private void EvaluateDndSchedule()
+    {
+        DateTime now = DateTime.Now;
+        bool active = _settings.DndScheduleEnabled
+            && DndSchedule.IsActive(now.Hour * 60 + now.Minute, _settings.DndStartMinutes, _settings.DndEndMinutes);
+        if (active == _dndBySchedule)
+        {
+            return;
+        }
+
+        _dndBySchedule = active;
+        FileLogger.Write($"dnd schedule {(active ? "on" : "off")} ({DndSchedule.Format(_settings.DndStartMinutes)}-{DndSchedule.Format(_settings.DndEndMinutes)})");
+        UpdateDndIcon();
+    }
+
     private void OnClockTick(object? sender, EventArgs e)
     {
+        EvaluateDndSchedule();
         UpdateClock();
         if (_state == IslandState.Hidden) return;
 
@@ -1877,7 +1900,7 @@ public partial class MainWindow : Window
         Dispatcher.InvokeAsync(() =>
         {
             RefreshNotificationUi();
-            if (!_settings.DoNotDisturb && priority != NotificationPriority.Low
+            if (!EffectiveDoNotDisturb && priority != NotificationPriority.Low
                 && _state is IslandState.Idle or IslandState.Hover or IslandState.Focus)
             {
                 NotifTitle.Text = title;
@@ -1917,6 +1940,9 @@ public partial class MainWindow : Window
             OpacityLabel.Text = $"{_settings.Opacity * 100:0}%";
             ScaleLabel.Text = $"{_settings.Scale:0.00}×";
             DndCheckBox.IsChecked = _settings.DoNotDisturb;
+            DndScheduleCheckBox.IsChecked = _settings.DndScheduleEnabled;
+            RefreshDndScheduleChips();
+            EvaluateDndSchedule();
             AutoStartCheckBox.IsChecked = _settings.AutoStart;
             ClipboardCheckBox.IsChecked = _settings.ClipboardHistoryEnabled;
             FullscreenCheckBox.IsChecked = _settings.HideOnFullscreen;
@@ -2213,6 +2239,70 @@ public partial class MainWindow : Window
         SetDoNotDisturb(DndCheckBox.IsChecked == true);
     }
 
+    // AUTO-1 schedule presets: (start minute, end minute) of day.
+    private static readonly (int Start, int End)[] DndSchedulePresets =
+    {
+        (22 * 60, 8 * 60),
+        (9 * 60, 18 * 60),
+        (23 * 60, 7 * 60),
+    };
+
+    private void DndSchedule_Click(object sender, RoutedEventArgs e)
+    {
+        if (_loadingSettings) return;
+        _settings.DndScheduleEnabled = DndScheduleCheckBox.IsChecked == true;
+        SaveSettings();
+        EvaluateDndSchedule();
+    }
+
+    private void DndSchedulePreset_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { Tag: (int start, int end) })
+        {
+            return;
+        }
+
+        _settings.DndStartMinutes = start;
+        _settings.DndEndMinutes = end;
+        _settings.DndScheduleEnabled = true;
+        DndScheduleCheckBox.IsChecked = true;
+        SaveSettings();
+        RefreshDndScheduleChips();
+        EvaluateDndSchedule();
+    }
+
+    private void RefreshDndScheduleChips()
+    {
+        DndSchedulePanel.Children.Clear();
+        var style = TryFindResource("IconButton") as Style;
+        var accent = TryFindResource("AccentBrush") as System.Windows.Media.Brush;
+        foreach (var (start, end) in DndSchedulePresets)
+        {
+            var chip = new Button
+            {
+                Content = $"{DndSchedule.Format(start)}–{DndSchedule.Format(end)}",
+                Tag = (start, end),
+                Style = style,
+                Width = double.NaN,
+                MinWidth = 92,
+                Height = 26,
+                FontSize = 11,
+                Margin = new Thickness(0, 0, 6, 4),
+            };
+            if (_settings.DndStartMinutes == start && _settings.DndEndMinutes == end)
+            {
+                chip.FontWeight = FontWeights.SemiBold;
+                if (accent is not null)
+                {
+                    chip.Foreground = accent;
+                }
+            }
+
+            chip.Click += DndSchedulePreset_Click;
+            DndSchedulePanel.Children.Add(chip);
+        }
+    }
+
     private void AutoRestartCheckBox_Click(object sender, RoutedEventArgs e)
     {
         if (_loadingSettings) return;
@@ -2262,13 +2352,32 @@ public partial class MainWindow : Window
 
     private void UpdateDndIcon()
     {
-        DndIcon.Data = (Geometry)FindResource(_settings.DoNotDisturb ? "Icon.BellOff" : "Icon.Bell");
-        DndIcon.Stroke = (Brush)FindResource(_settings.DoNotDisturb ? "AccentBrush" : "TextSecondaryBrush");
+        bool dnd = EffectiveDoNotDisturb;
+        DndIcon.Data = (Geometry)FindResource(dnd ? "Icon.BellOff" : "Icon.Bell");
+        DndIcon.Stroke = (Brush)FindResource(dnd ? "AccentBrush" : "TextSecondaryBrush");
+        DndButton.ToolTip = _dndBySchedule
+            ? $"Не беспокоить по расписанию до {DndSchedule.Format(_settings.DndEndMinutes)}"
+            : _settings.DoNotDisturb ? "Не беспокоить включён" : "Не беспокоить";
     }
 
     // ---------------------------------------------------------------- header buttons / public API
 
-    private void DndButton_Click(object sender, RoutedEventArgs e) => SetDoNotDisturb(!_settings.DoNotDisturb);
+    private void DndButton_Click(object sender, RoutedEventArgs e)
+    {
+        // The bell shows EFFECTIVE state (manual OR schedule). While the
+        // schedule is the active source, flipping the invisible manual flag
+        // would look like a dead button — explain the source instead; the
+        // schedule itself is toggled in Settings.
+        if (_dndBySchedule)
+        {
+            NotifTitle.Text = "Не беспокоить по расписанию";
+            NotifBody.Text = $"Тихо до {DndSchedule.Format(_settings.DndEndMinutes)}. Расписание — в Настройках.";
+            SetState(IslandState.Notification);
+            return;
+        }
+
+        SetDoNotDisturb(!_settings.DoNotDisturb);
+    }
 
     private void FocusButton_Click(object sender, RoutedEventArgs e) => SetFocusMode(!_settings.FocusMode);
 

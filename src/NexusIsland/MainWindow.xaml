@@ -486,6 +486,10 @@
                                 <CheckBox x:Name="FullscreenCheckBox" Content="Скрывать в полноэкранных играх" Margin="0,6,0,0"
                                           Foreground="{DynamicResource TextPrimaryBrush}" Click="FullscreenCheckBox_Click"
                                           VerticalAlignment="Center" />
+                                <CheckBox x:Name="DndScheduleCheckBox" Content="Не беспокоить по расписанию" Margin="0,6,0,0"
+                                          Foreground="{DynamicResource TextPrimaryBrush}" Click="DndSchedule_Click"
+                                          VerticalAlignment="Center" />
+                                <WrapPanel x:Name="DndSchedulePanel" Margin="0,4,0,0" />
 
                                 <Grid Margin="0,10,0,2">
                                     <TextBlock Text="Предупреждение при CPU выше" Style="{StaticResource Text.Secondary}" />

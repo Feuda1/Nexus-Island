@@ -63,6 +63,13 @@ public sealed class IslandSettings
     public int PomodoroShortBreakMinutes { get; set; } = 5;
     public int PomodoroLongBreakMinutes { get; set; } = 15;
 
+    /// <summary>Scheduled Do-Not-Disturb window (AUTO-1), minutes of day 0..1439.
+    /// Default off; when on, notifications stay silent inside the window even
+    /// if the manual DoNotDisturb toggle is off.</summary>
+    public bool DndScheduleEnabled { get; set; }
+    public int DndStartMinutes { get; set; } = DndSchedule.DefaultStartMinutes;
+    public int DndEndMinutes { get; set; } = DndSchedule.DefaultEndMinutes;
+
     /// <summary>Returns a copy with every value forced into its valid range.</summary>
     public IslandSettings Sanitized()
     {
@@ -93,6 +100,9 @@ public sealed class IslandSettings
             PomodoroWorkMinutes = Math.Clamp(PomodoroWorkMinutes, 1, 240),
             PomodoroShortBreakMinutes = Math.Clamp(PomodoroShortBreakMinutes, 1, 240),
             PomodoroLongBreakMinutes = Math.Clamp(PomodoroLongBreakMinutes, 1, 240),
+            DndScheduleEnabled = DndScheduleEnabled,
+            DndStartMinutes = Math.Clamp(DndStartMinutes, 0, DndSchedule.MinutesPerDay - 1),
+            DndEndMinutes = Math.Clamp(DndEndMinutes, 0, DndSchedule.MinutesPerDay - 1),
         };
     }
 

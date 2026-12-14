@@ -265,6 +265,25 @@ public class SettingsTests
     }
 
     [Fact]
+    public void Sanitized_ClampsDndScheduleMinutesAndKeepsFlag()
+    {
+        var clamped = new IslandSettings
+        {
+            DndScheduleEnabled = true,
+            DndStartMinutes = -10,
+            DndEndMinutes = 99_999,
+        }.Sanitized();
+        Assert.True(clamped.DndScheduleEnabled);
+        Assert.Equal(0, clamped.DndStartMinutes);
+        Assert.Equal(DndSchedule.MinutesPerDay - 1, clamped.DndEndMinutes);
+
+        var defaults = new IslandSettings().Sanitized();
+        Assert.False(defaults.DndScheduleEnabled);
+        Assert.Equal(DndSchedule.DefaultStartMinutes, defaults.DndStartMinutes);
+        Assert.Equal(DndSchedule.DefaultEndMinutes, defaults.DndEndMinutes);
+    }
+
+    [Fact]
     public void Sanitized_PomodoroDefaultsPreserved()
     {
         var defaults = new IslandSettings().Sanitized();
