@@ -49,6 +49,7 @@ public partial class MainWindow : Window
     private readonly LauncherModule _launcherModule = new();
     private readonly NotificationsModule _notificationsModule = new();
     private readonly ModuleRegistry _registry = new();
+    private readonly IsolatedModuleHost _isolatedHost = new();
 
     private IslandState _state = IslandState.Idle;
     private IReadOnlyList<string> _failedHotkeys = Array.Empty<string>();
@@ -154,6 +155,18 @@ public partial class MainWindow : Window
 
         _notificationsModule.Items.AddRange(Db.LoadNotifications());
         PushNotification("Nexus Island", "Остров активен. Ctrl+Alt+Space — панель, Ctrl+Alt+N — скрыть/показать.", NotificationPriority.Low, persist: false);
+
+        _isolatedHost.ModuleReady += record => Dispatcher.InvokeAsync(() =>
+        {
+            PushNotification($"Модуль {record.Manifest.Name} готов", "Изолированный модуль запущен в отдельном процессе.", NotificationPriority.Low);
+            UpdateSettingsMeta();
+        });
+        _isolatedHost.ModuleFailed += record => Dispatcher.InvokeAsync(() =>
+        {
+            PushNotification($"Модуль {record.Manifest.Name} недоступен", record.LastError ?? "неизвестная ошибка", NotificationPriority.High);
+            UpdateSettingsMeta();
+        });
+        _ = _isolatedHost.StartAllAsync();
     }
 
     public void ShutdownCleanly()
@@ -174,6 +187,7 @@ public partial class MainWindow : Window
 
         _settingsStore.Save(_settings);
         _clipboardModule.Save();
+        _isolatedHost.StopAll();
         _registry.ShutdownAll();
         SystemEventsPowerUnsubscribe();
     }
@@ -1118,7 +1132,11 @@ public partial class MainWindow : Window
             string hotkeyText = _failedHotkeys.Count == 0
                 ? "Хоткеи: OK"
                 : $"Хоткеи заняты: {string.Join(", ", _failedHotkeys)}";
-            SettingsMeta.Text = $"{monitorText} · {hotkeyText} · v0.1.0 · Модулей: {_registry.Modules.Count} (падает изолированно)";
+            var isolated = _isolatedHost.Records;
+            string isolatedText = isolated.Count == 0
+                ? string.Empty
+                : $" · Изол.: {string.Join(", ", isolated.Select(r => $"{r.Manifest.Id}={r.Status}"))}";
+            SettingsMeta.Text = $"{monitorText} · {hotkeyText} · v0.1.0 · Модулей: {_registry.Modules.Count} (падает изолированно){isolatedText}";
         }
         catch
         {

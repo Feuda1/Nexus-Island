@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <LangVersion>latest</LangVersion>
+    <RootNamespace>Nexus.SampleClock</RootNamespace>
+    <AssemblyName>Nexus.SampleClock</AssemblyName>
+    <Description>Sample isolated Nexus Island module (MOD-1 reference). Build and copy output + manifest.json into %APPDATA%\NexusIsland\modules\sample-clock\.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Nexus.Core\Nexus.Core.csproj" />
+  </ItemGroup>
+</Project>

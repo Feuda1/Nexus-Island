@@ -11,7 +11,7 @@ _Обновляется в конце каждой итерации. См. DEVEL
 ## Последняя успешная сборка
 
 - `dotnet build src/NexusIsland/NexusIsland.csproj -c Release` — успешно.
-- `dotnet test tests/Nexus.Tests` — **27/27 пройдено** (вкл. интеграцию SQLite).
+- `dotnet test tests/Nexus.Tests` — **30/30 пройдено** (вкл. интеграцию SQLite и протокол модулей).
 - `scripts/dev-check.ps1` — ALL PASS (hover в одном прогоне дал flake по таймингу, повтор — PASS).
 
 ## Последняя завершённая задача
@@ -24,7 +24,8 @@ _Обновляется в конце каждой итерации. См. DEVEL
 
 ## Текущая задача
 
-- (нет активной) Следующая — по BACKLOG.md, приоритет: MOD-1 (изолированные модули).
+- Итерация 7 (2026-12-14): MOD-1 базовая форма — изолированные модули в процессе Nexus.ModuleRunner (JSON Lines протокол в Core, discovery из %APPDATA%\NexusIsland\modules, sample-clock референс). Проверено dev-check-module: ready → убийство раннера → остров жив, краш залогирован. PingAsync хоста пока без UI-вызывающего (протокол для будущих модулей).
+- (нет активной) Следующая — по BACKLOG.md: MOD-2 (enable/disable+restart из UI), AI-1, DEV-1.
 
 ## Известные проблемы
 

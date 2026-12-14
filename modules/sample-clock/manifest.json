@@ -1,0 +1,8 @@
+{
+  "id": "sample-clock",
+  "name": "Sample Clock",
+  "version": "0.1.0",
+  "description": "Reference isolated module (MOD-1): proves out-of-process loading, init/ping/shutdown.",
+  "dll": "Nexus.SampleClock.dll",
+  "entryType": "Nexus.SampleClock.SampleClockModule"
+}

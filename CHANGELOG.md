@@ -6,6 +6,8 @@
 
 ### Добавлено
 
+- Изолированные модули вне процесса (MOD-1): `Nexus.ModuleRunner` грузит DLL модуля в отдельном процессе, обмен — JSON Lines (init/ping/shutdown) по stdin/stdout, протокол в `Nexus.Core`. Discovery из `%APPDATA%\NexusIsland\modules\*\manifest.json`; краш модуля не влияет на остров (статус Failed + уведомление). Референс `modules/sample-clock`, проверка `scripts/dev-check-module.ps1`.
+
 - Изображения в истории буфера обмена (CLIP-2): PNG хранится BLOB-ом в SQLite (миграция схемы на существующих базах), лимит 4 МБ и 20 незакреплённых картинок, дедуп по SHA-256, превью в списке истории, клик возвращает изображение в буфер. Проверка: `scripts/dev-check-clipboard.ps1`.
 
 - GPU% через PDH (`GPU Engine(*) Utilization Percentage`, max по движкам; сигнатуры по pdh.h). Раньше счётчик брался через PerformanceCounter и обычно был недоступен.
