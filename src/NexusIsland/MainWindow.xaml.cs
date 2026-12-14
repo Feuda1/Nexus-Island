@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Diagnostics;
 using System.IO;
+using System.Text;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -915,6 +916,8 @@ public partial class MainWindow : Window
     // and never copied into settings or logs; clipboard content is never sent.
 
     private const string AiKeyName = "ai-api-key";
+    private List<string>? _aiModels;
+    private CancellationTokenSource? _aiStreamCts;
 
     private void RefreshAiKeyStatus()
     {
@@ -992,7 +995,54 @@ public partial class MainWindow : Window
 
     private async void AiFetchModels_Click(object sender, RoutedEventArgs e)
     {
+        // Second click while the picker is open just closes it (no refetch).
+        if (AiModelsPanel.Visibility == Visibility.Visible)
+        {
+            AiModelsPanel.Visibility = Visibility.Collapsed;
+            return;
+        }
+
         await RefreshAiModelsAsync(auto: false);
+    }
+
+    private void OpenAiModelsPanel()
+    {
+        ApplyAiModelFilter();
+        AiModelsPanel.Visibility = Visibility.Visible;
+    }
+
+    private void ApplyAiModelFilter()
+    {
+        if (_aiModels is null)
+        {
+            AiModelsList.ItemsSource = null;
+            return;
+        }
+
+        string filter = (AiModelFilterBox.Text ?? string.Empty).Trim();
+        AiModelsList.ItemsSource = _aiModels
+            .Where(id => filter.Length == 0 || id.Contains(filter, StringComparison.OrdinalIgnoreCase))
+            .ToList();
+    }
+
+    private void AiModelFilter_TextChanged(object sender, TextChangedEventArgs e) => ApplyAiModelFilter();
+
+    private void AiModelQuickFilter_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button { Tag: string tag })
+        {
+            AiModelFilterBox.Text = tag == "all" ? string.Empty : tag;
+        }
+    }
+
+    private void AiModelsList_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (AiModelsList.SelectedItem is string id)
+        {
+            AiModelBox.Text = id;
+            AiModelsPanel.Visibility = Visibility.Collapsed;
+            PersistAiEndpointFromUi();
+        }
     }
 
     /// <summary>
@@ -1031,6 +1081,7 @@ public partial class MainWindow : Window
         {
             using var client = new AiChatClient(config);
             IReadOnlyList<string> ids = await client.ListModelIdsAsync(apiKey);
+            _aiModels = ids.ToList();
             AiModelsStatus.Text = ids.Count == 0
                 ? "Эндпоинт не вернул модели"
                 : $"Модели эндпоинта: {ids.Count} (по умолчанию {AiChatConfig.DefaultModel})";
@@ -1048,9 +1099,7 @@ public partial class MainWindow : Window
 
             if (!auto && ids.Count > 0)
             {
-                AiAnswer.Text = "Доступные модели: " + string.Join(", ", ids.Take(16))
-                    + (ids.Count > 16 ? " …" : string.Empty)
-                    + (switched ? $"\nВыбрана {AiChatConfig.DefaultModel} (автопереключение провайдеров FCC)." : string.Empty);
+                OpenAiModelsPanel();
             }
         }
         catch (AiChatException ex)
@@ -1103,23 +1152,44 @@ public partial class MainWindow : Window
         }
 
         string? apiKey = _secretStore.TryLoad(AiKeyName);
+        var cts = new CancellationTokenSource();
+        _aiStreamCts = cts;
         AiAskButton.IsEnabled = false;
-        AiAnswer.Text = "Запрос…";
+        AiCancelButton.Visibility = Visibility.Visible;
+        AiAnswer.Text = string.Empty;
+
+        var buffer = new StringBuilder();
+        var throttle = Stopwatch.StartNew();
         try
         {
             using var client = new AiChatClient(config);
-            AiChatResult result = await client.CompleteAsync(
+            string full = await client.CompleteStreamingAsync(
                 new[]
                 {
                     AiMessage.System("Ты — помощник в острове Nexus Island. Отвечай кратко и по делу на русском языке."),
                     AiMessage.User(prompt),
                 },
-                apiKey);
-            AiAnswer.Text = result.Content;
+                apiKey,
+                async delta =>
+                {
+                    buffer.Append(delta);
+                    if (throttle.ElapsedMilliseconds >= 100)
+                    {
+                        throttle.Restart();
+                        string snapshot = buffer.ToString();
+                        await Dispatcher.InvokeAsync(() => AiAnswer.Text = snapshot);
+                    }
+                },
+                cancellationToken: cts.Token);
+            AiAnswer.Text = full.Length == 0 ? "(пустой ответ)" : full;
+        }
+        catch (OperationCanceledException) when (cts.IsCancellationRequested)
+        {
+            AiAnswer.Text = buffer.Length == 0 ? "Запрос отменён." : buffer.ToString() + "\n[остановлено]";
         }
         catch (AiChatException ex)
         {
-            AiAnswer.Text = ex.Message;
+            AiAnswer.Text = buffer.Length == 0 ? ex.Message : buffer.ToString() + $"\n[ошибка: {ex.Message}]";
         }
         catch (ArgumentException ex)
         {
@@ -1130,12 +1200,24 @@ public partial class MainWindow : Window
         catch (Exception ex)
         {
             FileLogger.Write($"ai ask failed: {ex.Message}");
-            AiAnswer.Text = "Ошибка запроса к AI. Подробности в логе.";
+            AiAnswer.Text = buffer.Length == 0 ? "Ошибка запроса к AI. Подробности в логе." : buffer.ToString();
         }
         finally
         {
             AiAskButton.IsEnabled = true;
+            AiCancelButton.Visibility = Visibility.Collapsed;
+            if (ReferenceEquals(_aiStreamCts, cts))
+            {
+                _aiStreamCts = null;
+            }
+
+            cts.Dispose();
         }
+    }
+
+    private void AiCancel_Click(object sender, RoutedEventArgs e)
+    {
+        try { _aiStreamCts?.Cancel(); } catch { /* stream already finished */ }
     }
 
     // ---------------------------------------------------------------- launcher

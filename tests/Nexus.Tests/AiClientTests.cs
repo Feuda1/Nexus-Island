@@ -370,6 +370,165 @@ public class AiClientTests
             client.CompleteAsync(new[] { AiMessage.User("hi") }, apiKey: "testkey", cancellationToken: cts.Token));
     }
 
+    private static HttpResponseMessage SseResponse(string body, HttpStatusCode statusCode = HttpStatusCode.OK)
+    {
+        var stream = new MemoryStream(Encoding.UTF8.GetBytes(body));
+        return new HttpResponseMessage(statusCode)
+        {
+            Content = new StreamContent(stream),
+        };
+    }
+
+    private static string DeltaChunk(string contentJson) =>
+        $$"""{"choices":[{"delta":{"content":{{contentJson}}},"finish_reason":null}]}""";
+
+    [Fact]
+    public async Task CompleteStreamingAsync_ConcatenatesContentAndReportsDeltas()
+    {
+        string body = string.Join("\n", new[]
+        {
+            ": keep-alive comment",
+            "",
+            "data: " + DeltaChunk("\"Hel\""),
+            "",
+            "data: {\"choices\":[{\"delta\":{\"reasoning_content\":\"thinking...\"}}]}",
+            "data: " + DeltaChunk("\"lo \""),
+            "data: " + DeltaChunk("\"world\""),
+            "data: [DONE]",
+            "",
+        });
+        var handler = new FakeHandler(SseResponse(body));
+        using var client = CreateClient(handler);
+        var deltas = new List<string>();
+
+        string result = await client.CompleteStreamingAsync(
+            new[] { AiMessage.User("hi") },
+            apiKey: "testkey",
+            onDelta: delta => { deltas.Add(delta); return Task.CompletedTask; });
+
+        Assert.Equal("Hello world", result);
+        Assert.Equal(new[] { "Hel", "lo ", "world" }, deltas);
+        Assert.Contains("\"stream\":true", handler.Body);
+        Assert.Equal("Bearer testkey", handler.Authorization);
+    }
+
+    [Fact]
+    public async Task CompleteStreamingAsync_Http500WithKeyInBody_NeverLeaksKey()
+    {
+        const string key = "sk-secret-12345";
+        var handler = new FakeHandler(SseResponse($"{{\"error\": \"boom {key}\"}}", HttpStatusCode.InternalServerError));
+        using var client = CreateClient(handler);
+
+        AiChatException ex = await Assert.ThrowsAsync<AiChatException>(() =>
+            client.CompleteStreamingAsync(new[] { AiMessage.User("hi") }, apiKey: key, _ => Task.CompletedTask));
+
+        Assert.Equal(500, ex.StatusCode);
+        Assert.DoesNotContain(key, ex.Message);
+    }
+
+    [Fact]
+    public async Task CompleteStreamingAsync_EmptyStream_ReturnsEmptyAndNeverReports()
+    {
+        var handler = new FakeHandler(SseResponse("data: [DONE]\n"));
+        using var client = CreateClient(handler);
+        var deltas = new List<string>();
+
+        string result = await client.CompleteStreamingAsync(
+            new[] { AiMessage.User("hi") },
+            apiKey: "testkey",
+            onDelta: delta => { deltas.Add(delta); return Task.CompletedTask; });
+
+        Assert.Equal(string.Empty, result);
+        Assert.Empty(deltas);
+    }
+
+    [Fact]
+    public async Task CompleteStreamingAsync_MidStreamErrorEvent_ThrowsSanitized()
+    {
+        const string key = "sk-secret-12345";
+        string body = string.Join("\n", new[]
+        {
+            "data: " + DeltaChunk("\"Hel\""),
+            $"data: {{\"error\": {{\"message\": \"upstream blew up ({key})\", \"type\": \"server_error\"}}}}",
+            "data: [DONE]",
+        });
+        var handler = new FakeHandler(SseResponse(body));
+        using var client = CreateClient(handler);
+
+        AiChatException ex = await Assert.ThrowsAsync<AiChatException>(() =>
+            client.CompleteStreamingAsync(new[] { AiMessage.User("hi") }, apiKey: key, _ => Task.CompletedTask));
+
+        Assert.DoesNotContain(key, ex.Message);
+        Assert.Contains("upstream blew up", ex.Message);
+    }
+
+    [Fact]
+    public async Task CompleteStreamingAsync_EndlessIgnoredChunks_HitTransportCap()
+    {
+        // Reasoning-only chunks never produce content, but the transport budget
+        // must still terminate the stream instead of looping forever.
+        string chunk = "data: {\"choices\":[{\"delta\":{\"reasoning_content\":\"thinking\"}}]}\n";
+        string body = string.Concat(Enumerable.Repeat(chunk, 80_000)); // ~5.2 MB of ignored chunks, cap is 4 MB
+        var handler = new FakeHandler(SseResponse(body));
+        using var client = CreateClient(handler);
+
+        await Assert.ThrowsAsync<AiChatException>(() =>
+            client.CompleteStreamingAsync(new[] { AiMessage.User("hi") }, apiKey: null, _ => Task.CompletedTask));
+    }
+
+    [Fact]
+    public async Task CompleteStreamingAsync_MalformedJsonLines_AreSkipped()
+    {
+        string body = string.Join("\n", new[]
+        {
+            "data: " + DeltaChunk("\"Hel\""),
+            "data: {not json",
+            "data: {\"choices\":[{\"delta\":{\"content\":}}]}",
+            "data: " + DeltaChunk("\"lo\""),
+            "data: [DONE]",
+        });
+        var handler = new FakeHandler(SseResponse(body));
+        using var client = CreateClient(handler);
+        var deltas = new List<string>();
+
+        string result = await client.CompleteStreamingAsync(
+            new[] { AiMessage.User("hi") },
+            apiKey: "testkey",
+            onDelta: delta => { deltas.Add(delta); return Task.CompletedTask; });
+
+        Assert.Equal("Hello", result);
+        Assert.Equal(new[] { "Hel", "lo" }, deltas);
+    }
+
+    [Fact]
+    public async Task CompleteStreamingAsync_PreCancelledToken_SurfacesAsCancellation()
+    {
+        var handler = new FakeHandler(SseResponse("data: [DONE]\n"));
+        using var client = CreateClient(handler);
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            client.CompleteStreamingAsync(
+                new[] { AiMessage.User("hi") },
+                apiKey: "testkey",
+                onDelta: _ => Task.CompletedTask,
+                cancellationToken: cts.Token));
+    }
+
+    [Fact]
+    public async Task CompleteStreamingAsync_EmptyOrNullMessages_ThrowArgumentException()
+    {
+        var handler = new FakeHandler(SseResponse("data: [DONE]\n"));
+        using var client = CreateClient(handler);
+
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            client.CompleteStreamingAsync(Array.Empty<AiMessage>(), apiKey: "testkey", _ => Task.CompletedTask));
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            client.CompleteStreamingAsync(new AiMessage[] { AiMessage.User("hi"), null! }, apiKey: "testkey", _ => Task.CompletedTask));
+        Assert.Null(handler.RequestUri);
+    }
+
     private sealed class FakeHandler : HttpMessageHandler
     {
         private readonly HttpResponseMessage _response;

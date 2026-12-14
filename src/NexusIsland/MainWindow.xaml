@@ -284,6 +284,28 @@
                                              FontFamily="{StaticResource NexusFont}" FontSize="13"
                                              PreviewMouseDown="AiInput_PreviewMouseDown" LostFocus="AiEndpoint_LostFocus" />
                                 </Border>
+                                <Border x:Name="AiModelsPanel" Visibility="Collapsed" Background="{DynamicResource CardBgBrush}"
+                                        BorderBrush="{DynamicResource CardBorderBrush}" BorderThickness="1" CornerRadius="8"
+                                        Padding="6" Margin="0,0,0,4">
+                                    <StackPanel>
+                                        <TextBox x:Name="AiModelFilterBox" Background="Transparent" BorderThickness="0"
+                                                 Foreground="{DynamicResource TextPrimaryBrush}" CaretBrush="{DynamicResource AccentBrush}"
+                                                 FontFamily="{StaticResource NexusFont}" FontSize="12"
+                                                 PreviewMouseDown="AiInput_PreviewMouseDown" TextChanged="AiModelFilter_TextChanged"
+                                                 ToolTip="Фильтр моделей" />
+                                        <WrapPanel Margin="0,4,0,2">
+                                            <Button Content="Все" Tag="all" Click="AiModelQuickFilter_Click" Style="{StaticResource IconButton}" Width="52" Height="22" FontSize="11" />
+                                            <Button Content="Fable" Tag="fable" Click="AiModelQuickFilter_Click" Style="{StaticResource IconButton}" Width="58" Height="22" FontSize="11" Margin="4,0,0,0" />
+                                            <Button Content="Muse" Tag="Muse" Click="AiModelQuickFilter_Click" Style="{StaticResource IconButton}" Width="62" Height="22" FontSize="11" Margin="4,0,0,0" />
+                                            <Button Content="Groq" Tag="groq" Click="AiModelQuickFilter_Click" Style="{StaticResource IconButton}" Width="56" Height="22" FontSize="11" Margin="4,0,0,0" />
+                                        </WrapPanel>
+                                        <ListBox x:Name="AiModelsList" MaxHeight="170" Background="Transparent" BorderThickness="0"
+                                                 Foreground="{DynamicResource TextPrimaryBrush}" FontFamily="{StaticResource NexusFont}" FontSize="12"
+                                                 VirtualizingPanel.IsVirtualizing="True"
+                                                 ScrollViewer.VerticalScrollBarVisibility="Auto" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                                                 SelectionChanged="AiModelsList_SelectionChanged" />
+                                    </StackPanel>
+                                </Border>
                                 <TextBlock x:Name="AiModelsStatus" Style="{StaticResource Text.Caption}" Margin="0,0,0,8"
                                            TextWrapping="Wrap" Text="По умолчанию claude-fable-5-2 — автопереключение провайдеров FCC" />
                                 <Grid Margin="0,0,0,6">
@@ -312,8 +334,13 @@
                                              PreviewMouseDown="AiInput_PreviewMouseDown"
                                              ToolTip="Только ваш текст — буфер обмена никуда не отправляется" />
                                 </Border>
-                                <Button x:Name="AiAskButton" Content="Спросить" Click="AiAsk_Click" Style="{StaticResource IconButton}"
-                                        Width="110" Height="28" HorizontalAlignment="Left" />
+                                <StackPanel Orientation="Horizontal">
+                                    <Button x:Name="AiAskButton" Content="Спросить" Click="AiAsk_Click" Style="{StaticResource IconButton}"
+                                            Width="110" Height="28" />
+                                    <Button x:Name="AiCancelButton" Content="Стоп" Click="AiCancel_Click" Visibility="Collapsed"
+                                            Style="{StaticResource IconButton}" Width="76" Height="28" Margin="8,0,0,0"
+                                            Foreground="{DynamicResource DangerBrush}" />
+                                </StackPanel>
                                 <TextBlock x:Name="AiAnswer" Style="{StaticResource Text.Body}" Margin="0,8,0,0"
                                            TextWrapping="Wrap" Text="" />
                             </StackPanel>

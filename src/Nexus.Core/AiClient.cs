@@ -166,6 +166,15 @@ public sealed class AiChatClient : IDisposable
     // to hang or OOM the process with an unbounded chunked body.
     private const int MaxResponseBodyBytes = 1024 * 1024;
 
+    private const int MaxStreamedContentChars = 256_000;
+
+    // Transport budget for streams: counts raw bytes (reasoning, comments,
+    // malformed chunks, single unterminated lines) — independent of content.
+    private const int MaxStreamedTransportBytes = 4_000_000;
+
+    /// <summary>Max silence between stream chunks before the request is declared timed out.</summary>
+    private static readonly TimeSpan StreamIdleTimeout = TimeSpan.FromSeconds(30);
+
     private readonly AiChatConfig _config;
     private readonly HttpClient _httpClient;
     private readonly bool _ownsHttpClient;
@@ -199,24 +208,7 @@ public sealed class AiChatClient : IDisposable
         double? temperature = null,
         CancellationToken cancellationToken = default)
     {
-        ArgumentNullException.ThrowIfNull(messages);
-        if (messages.Count == 0)
-        {
-            throw new ArgumentException("At least one message is required.", nameof(messages));
-        }
-
-        for (int i = 0; i < messages.Count; i++)
-        {
-            if (messages[i] is null)
-            {
-                throw new ArgumentException("Messages must not contain null elements.", nameof(messages));
-            }
-        }
-
-        if (temperature is { } t && !double.IsFinite(t))
-        {
-            throw new ArgumentOutOfRangeException(nameof(temperature), "Temperature must be finite.");
-        }
+        ValidateMessagesAndTemperature(messages, temperature);
 
         var payload = new Dictionary<string, object>
         {
@@ -246,6 +238,265 @@ public sealed class AiChatClient : IDisposable
     }
 
     /// <summary>
+    /// Streams a chat completion (SSE): each <c>choices[0].delta.content</c>
+    /// chunk is reported via <paramref name="onDelta"/> as it arrives and the
+    /// full accumulated content is returned. Reasoning deltas are ignored.
+    /// </summary>
+    public async Task<string> CompleteStreamingAsync(
+        IReadOnlyList<AiMessage> messages,
+        string? apiKey,
+        Func<string, Task> onDelta,
+        double? temperature = null,
+        CancellationToken cancellationToken = default)
+    {
+        ValidateMessagesAndTemperature(messages, temperature);
+        ArgumentNullException.ThrowIfNull(onDelta);
+        cancellationToken.ThrowIfCancellationRequested();
+
+        var payload = new Dictionary<string, object>
+        {
+            ["model"] = _config.Model,
+            ["messages"] = messages.Select(m => new { role = m.Role, content = m.Content }).ToArray(),
+            ["stream"] = true,
+        };
+        if (temperature is not null)
+        {
+            payload["temperature"] = temperature.Value;
+        }
+
+        string json = JsonSerializer.Serialize(payload);
+        using var request = new HttpRequestMessage(
+            HttpMethod.Post,
+            $"{_config.BaseUrl}/chat/completions")
+        {
+            Content = new StringContent(json, Encoding.UTF8, "application/json"),
+        };
+
+        string? key = NormalizeApiKey(apiKey);
+        ApplyAuthorization(request, key);
+
+        using HttpResponseMessage response = await SendMappedAsync(request, cancellationToken, responseHeadersRead: true).ConfigureAwait(false);
+        if (!response.IsSuccessStatusCode)
+        {
+            string errorBody = await ReadBodyCappedAsync(response, cancellationToken).ConfigureAwait(false);
+            EnsureSuccess(response, errorBody, key);
+        }
+
+        var accumulated = new StringBuilder();
+        await using Stream stream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
+
+        // Returns true when the stream is finished ([DONE] seen).
+        async Task<bool> ProcessLineAsync(string line)
+        {
+            // SSE framing: blank lines and comments (": ...") are skipped; only
+            // "data:" lines carry payload. "[DONE]" ends the stream.
+            string trimmed = line.TrimStart();
+            if (trimmed.Length == 0 || !trimmed.StartsWith("data:", StringComparison.Ordinal))
+            {
+                return false;
+            }
+
+            string data = trimmed["data:".Length..].Trim();
+            if (data == "[DONE]")
+            {
+                return true;
+            }
+
+            // Mid-stream provider errors surface as failures, not empty answers.
+            if (TryGetErrorMessage(data, out string? errorMessage))
+            {
+                throw new AiChatException(SanitizeExcerpt(errorMessage!, key), (int)response.StatusCode);
+            }
+
+            if (!TryGetDeltaContent(data, out string? content) || string.IsNullOrEmpty(content))
+            {
+                return false;
+            }
+
+            accumulated.Append(content);
+            if (accumulated.Length > MaxStreamedContentChars)
+            {
+                throw new AiChatException("AI response exceeded the maximum supported length.");
+            }
+
+            await onDelta(content).ConfigureAwait(false);
+            return false;
+        }
+
+        // Chunked reader: the transport budget is enforced while reading, so an
+        // endless stream of ignored chunks (reasoning/comments/malformed) or a
+        // single unterminated line cannot grow memory or run forever.
+        var decoder = Encoding.UTF8.GetDecoder();
+        byte[] byteBuffer = new byte[8192];
+        char[] charBuffer = new char[8192];
+        string leftover = string.Empty;
+        long transportBytes = 0;
+        bool done = false;
+        while (!done)
+        {
+            int read = await ReadChunkWithIdleTimeoutAsync(stream, byteBuffer, cancellationToken).ConfigureAwait(false);
+            if (read == 0)
+            {
+                break; // EOF
+            }
+
+            transportBytes += read;
+            if (transportBytes > MaxStreamedTransportBytes)
+            {
+                throw new AiChatException("AI response exceeded the maximum supported length.");
+            }
+
+            int charCount = decoder.GetChars(byteBuffer, 0, read, charBuffer, 0);
+            string text = leftover + new string(charBuffer, 0, charCount);
+            int start = 0;
+            for (int i = 0; i < text.Length; i++)
+            {
+                if (text[i] != '\n')
+                {
+                    continue;
+                }
+
+                if (await ProcessLineAsync(text[start..i].TrimEnd('\r')).ConfigureAwait(false))
+                {
+                    done = true;
+                    break;
+                }
+
+                start = i + 1;
+            }
+
+            leftover = text[start..];
+            if (leftover.Length > MaxStreamedTransportBytes)
+            {
+                throw new AiChatException("AI response exceeded the maximum supported length.");
+            }
+        }
+
+        if (!done && leftover.Length > 0)
+        {
+            await ProcessLineAsync(leftover.TrimEnd('\r')).ConfigureAwait(false);
+        }
+
+        return accumulated.ToString();
+    }
+
+    /// <summary>
+    /// Reads one transport chunk with an idle timeout and the same error mapping
+    /// as the headers phase: caller cancellation propagates, a stalled stream
+    /// times out into AiChatException, transport failures wrap the same way.
+    /// </summary>
+    private static async Task<int> ReadChunkWithIdleTimeoutAsync(Stream stream, byte[] buffer, CancellationToken cancellationToken)
+    {
+        try
+        {
+            using var idle = new CancellationTokenSource(StreamIdleTimeout);
+            using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, idle.Token);
+            return await stream.ReadAsync(buffer, linked.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (OperationCanceledException ex)
+        {
+            throw new AiChatException("AI chat request timed out.", innerException: ex);
+        }
+        catch (Exception ex) when (ex is IOException or HttpRequestException)
+        {
+            throw new AiChatException("AI chat request failed.", innerException: ex);
+        }
+    }
+
+    /// <summary>Detects a mid-stream SSE error payload: {"error": {...}} or {"error": "..."}.</summary>
+    private static bool TryGetErrorMessage(string data, out string? message)
+    {
+        message = null;
+        // Cheap pre-filter: only JSON objects can be errors; avoid parsing every chunk twice.
+        if (!data.StartsWith("{", StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        try
+        {
+            using JsonDocument document = JsonDocument.Parse(data);
+            JsonElement root = document.RootElement;
+            if (root.ValueKind != JsonValueKind.Object
+                || !root.TryGetProperty("error", out JsonElement error)
+                || error.ValueKind == JsonValueKind.Null)
+            {
+                return false;
+            }
+
+            message = error.ValueKind == JsonValueKind.String
+                ? error.GetString()
+                : GetStringProperty(error, "message") ?? error.GetRawText();
+            return !string.IsNullOrWhiteSpace(message);
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
+    }
+
+    private static void ValidateMessagesAndTemperature(IReadOnlyList<AiMessage> messages, double? temperature)
+    {
+        ArgumentNullException.ThrowIfNull(messages);
+        if (messages.Count == 0)
+        {
+            throw new ArgumentException("At least one message is required.", nameof(messages));
+        }
+
+        for (int i = 0; i < messages.Count; i++)
+        {
+            if (messages[i] is null)
+            {
+                throw new ArgumentException("Messages must not contain null elements.", nameof(messages));
+            }
+        }
+
+        if (temperature is { } t && !double.IsFinite(t))
+        {
+            throw new ArgumentOutOfRangeException(nameof(temperature), "Temperature must be finite.");
+        }
+    }
+
+    private static bool TryGetDeltaContent(string data, out string? content)
+    {
+        content = null;
+        try
+        {
+            using JsonDocument document = JsonDocument.Parse(data);
+            JsonElement root = document.RootElement;
+            if (root.ValueKind != JsonValueKind.Object
+                || !root.TryGetProperty("choices", out JsonElement choices)
+                || choices.ValueKind != JsonValueKind.Array
+                || choices.GetArrayLength() == 0)
+            {
+                return false;
+            }
+
+            JsonElement first = choices[0];
+            if (first.ValueKind != JsonValueKind.Object
+                || !first.TryGetProperty("delta", out JsonElement delta)
+                || delta.ValueKind != JsonValueKind.Object)
+            {
+                return false;
+            }
+
+            // Only delta.content is reported; reasoning_content / reasoning_details
+            // are deliberately ignored (not appended, not surfaced).
+            content = GetStringProperty(delta, "content");
+            return content is not null;
+        }
+        catch (JsonException)
+        {
+            // Malformed chunks are skipped silently; later chunks may still parse.
+            return false;
+        }
+    }
+
+    /// <summary>
     /// Lists model ids from GET {BaseUrl}/models (e.g. the local FCC server
     /// advertises its Claude/groq models there). No key needed for local servers.
     /// </summary>
@@ -261,11 +512,11 @@ public sealed class AiChatClient : IDisposable
         return ParseModelIds(body);
     }
 
-    private async Task<HttpResponseMessage> SendMappedAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+    private async Task<HttpResponseMessage> SendMappedAsync(HttpRequestMessage request, CancellationToken cancellationToken, bool responseHeadersRead = false)
     {
         try
         {
-            return await _httpClient.SendAsync(request, cancellationToken).ConfigureAwait(false);
+            return await _httpClient.SendAsync(request, responseHeadersRead ? HttpCompletionOption.ResponseHeadersRead : HttpCompletionOption.ResponseContentRead, cancellationToken).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
