@@ -238,6 +238,8 @@
                                 </Grid>
                                 <TextBlock x:Name="SysTop" Style="{StaticResource Text.Caption}" Margin="0,10,0,0"
                                            TextWrapping="Wrap" />
+                                <TextBlock x:Name="ForegroundText" Style="{StaticResource Text.Caption}" Margin="0,4,0,0"
+                                           Text="Активно: —" TextTrimming="CharacterEllipsis" />
                             </StackPanel>
                         </Border>
 

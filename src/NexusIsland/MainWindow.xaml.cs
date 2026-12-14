@@ -668,6 +668,7 @@ public partial class MainWindow : Window
     // active schedule window. The manual setting and tray checkbox keep their
     // own meaning; the schedule only ever adds silence.
     private bool _dndBySchedule;
+    private string _lastForegroundLabel = string.Empty;
 
     private bool EffectiveDoNotDisturb => _settings.DoNotDisturb || _dndBySchedule;
 
@@ -691,6 +692,15 @@ public partial class MainWindow : Window
         EvaluateDndSchedule();
         UpdateClock();
         if (_state == IslandState.Hidden) return;
+
+        // PER-1: "Активно" line on the Home page — process name only, 1s cadence.
+        string foregroundLabel = ForegroundLabel.Format(
+            ForegroundApp.GetCurrentProcessName(Environment.ProcessId));
+        if (foregroundLabel.Length > 0 && foregroundLabel != _lastForegroundLabel)
+        {
+            _lastForegroundLabel = foregroundLabel;
+            ForegroundText.Text = $"Активно: {foregroundLabel}";
+        }
 
         var snapshot = _systemModule.Monitor.Sample();
         UpdateIdleAndHover(snapshot);
