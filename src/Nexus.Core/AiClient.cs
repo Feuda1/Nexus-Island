@@ -1,0 +1,414 @@
+using System.Net.Http.Headers;
+using System.Text;
+using System.Text.Json;
+
+namespace Nexus.Core;
+
+/// <summary>
+/// Configuration for an OpenAI-compatible chat completions endpoint (AI-1).
+/// Deliberately carries NO api key: keys never live in this layer and are
+/// never persisted here — callers pass the key per request.
+/// </summary>
+public sealed record AiChatConfig
+{
+    public AiChatConfig(string BaseUrl, string Model)
+    {
+        this.BaseUrl = NormalizeBaseUrl(BaseUrl);
+        this.Model = ValidateModel(Model);
+    }
+
+    private readonly string _baseUrl = string.Empty;
+    private readonly string _model = string.Empty;
+
+    /// <summary>
+    /// Endpoint root without a trailing '/', e.g. https://api.openai.com/v1.
+    /// Validation also runs in the init setter, so `with` expressions and object
+    /// initializers cannot bypass it.
+    /// </summary>
+    public string BaseUrl
+    {
+        get => _baseUrl;
+        init => _baseUrl = NormalizeBaseUrl(value);
+    }
+
+    /// <summary>Model identifier. Validation also runs in the init setter (see <see cref="BaseUrl"/>).</summary>
+    public string Model
+    {
+        get => _model;
+        init => _model = ValidateModel(value);
+    }
+
+    private static string NormalizeBaseUrl(string baseUrl)
+    {
+        const string message = "BaseUrl must be a non-blank absolute http/https URI with a host and without query, fragment, or user info.";
+        if (string.IsNullOrWhiteSpace(baseUrl))
+        {
+            throw new ArgumentException(message, nameof(baseUrl));
+        }
+
+        string trimmed = baseUrl.Trim();
+        if (!Uri.TryCreate(trimmed, UriKind.Absolute, out Uri? uri)
+            || (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps)
+            || string.IsNullOrEmpty(uri.Host)
+            || !string.IsNullOrEmpty(uri.Query)
+            || !string.IsNullOrEmpty(uri.Fragment)
+            || !string.IsNullOrEmpty(uri.UserInfo))
+        {
+            throw new ArgumentException(message, nameof(baseUrl));
+        }
+
+        // Rebuild from the parsed URI instead of trusting the raw input: this
+        // canonicalizes scheme/host casing and percent-encodings.
+        return uri.AbsoluteUri.TrimEnd('/');
+    }
+
+    private static string ValidateModel(string model)
+    {
+        if (string.IsNullOrWhiteSpace(model))
+        {
+            throw new ArgumentException("Model must be non-blank.", nameof(model));
+        }
+
+        return model.Trim();
+    }
+}
+
+/// <summary>One chat message. Use the static helpers for the standard roles.</summary>
+public sealed record AiMessage
+{
+    private readonly string _role = string.Empty;
+    private readonly string _content = string.Empty;
+
+    public AiMessage(string role, string content)
+    {
+        Role = role;
+        Content = content;
+    }
+
+    /// <summary>Non-blank message role (e.g. "system", "user", "assistant").</summary>
+    public string Role
+    {
+        get => _role;
+        init => _role = ValidateRole(value);
+    }
+
+    /// <summary>Message text. Null is rejected; empty text is allowed.</summary>
+    public string Content
+    {
+        get => _content;
+        init => _content = ValidateContent(value);
+    }
+
+    public static AiMessage System(string content) => new("system", content);
+
+    public static AiMessage User(string content) => new("user", content);
+
+    public static AiMessage Assistant(string content) => new("assistant", content);
+
+    private static string ValidateRole(string role)
+    {
+        if (string.IsNullOrWhiteSpace(role))
+        {
+            throw new ArgumentException("Role must be non-blank.", nameof(role));
+        }
+
+        return role.Trim();
+    }
+
+    private static string ValidateContent(string content)
+    {
+        ArgumentNullException.ThrowIfNull(content);
+        return content;
+    }
+}
+
+/// <summary>Parsed completion: choices[0] content plus model/finish_reason when the API returned them.</summary>
+public sealed record AiChatResult(string Content, string? Model, string? FinishReason);
+
+/// <summary>
+/// Failure talking to a chat completions endpoint. <see cref="Exception.Message"/>
+/// never contains the api key or authorization headers.
+/// </summary>
+public sealed class AiChatException : Exception
+{
+    public AiChatException(string message, int? statusCode = null, Exception? innerException = null)
+        : base(message, innerException)
+    {
+        StatusCode = statusCode;
+    }
+
+    public int? StatusCode { get; }
+}
+
+/// <summary>
+/// Minimal client for OpenAI-compatible <c>POST /chat/completions</c> endpoints
+/// (OpenAI, Ollama, LM Studio, ...). BCL only, no UI dependencies.
+/// Ownership: a caller-supplied <see cref="HttpClient"/> is never disposed here;
+/// an internally created one is disposed when this client is disposed.
+/// </summary>
+public sealed class AiChatClient : IDisposable
+{
+    private const int MaxErrorBodyChars = 200;
+
+    // Response bodies are read capped: a misbehaving endpoint must not be able
+    // to hang or OOM the process with an unbounded chunked body.
+    private const int MaxResponseBodyBytes = 1024 * 1024;
+
+    private readonly AiChatConfig _config;
+    private readonly HttpClient _httpClient;
+    private readonly bool _ownsHttpClient;
+
+    public AiChatClient(AiChatConfig config, HttpClient? httpClient = null)
+    {
+        _config = config ?? throw new ArgumentNullException(nameof(config));
+        if (httpClient is not null)
+        {
+            _httpClient = httpClient;
+            _ownsHttpClient = false;
+        }
+        else
+        {
+            _httpClient = new HttpClient();
+            _ownsHttpClient = true;
+        }
+    }
+
+    public void Dispose()
+    {
+        if (_ownsHttpClient)
+        {
+            _httpClient.Dispose();
+        }
+    }
+
+    public async Task<AiChatResult> CompleteAsync(
+        IReadOnlyList<AiMessage> messages,
+        string? apiKey,
+        double? temperature = null,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(messages);
+        if (messages.Count == 0)
+        {
+            throw new ArgumentException("At least one message is required.", nameof(messages));
+        }
+
+        for (int i = 0; i < messages.Count; i++)
+        {
+            if (messages[i] is null)
+            {
+                throw new ArgumentException("Messages must not contain null elements.", nameof(messages));
+            }
+        }
+
+        if (temperature is { } t && !double.IsFinite(t))
+        {
+            throw new ArgumentOutOfRangeException(nameof(temperature), "Temperature must be finite.");
+        }
+
+        var payload = new Dictionary<string, object>
+        {
+            ["model"] = _config.Model,
+            ["messages"] = messages.Select(m => new { role = m.Role, content = m.Content }).ToArray(),
+        };
+        if (temperature is not null)
+        {
+            payload["temperature"] = temperature.Value;
+        }
+
+        string json = JsonSerializer.Serialize(payload);
+        using var request = new HttpRequestMessage(
+            HttpMethod.Post,
+            $"{_config.BaseUrl}/chat/completions")
+        {
+            Content = new StringContent(json, Encoding.UTF8, "application/json"),
+        };
+
+        string? key = NormalizeApiKey(apiKey);
+        if (key is not null)
+        {
+            try
+            {
+                request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", key);
+            }
+            catch (FormatException)
+            {
+                // Never attach the parser exception: on some runtimes its message
+                // embeds the offending header value, which would leak the key.
+                throw new ArgumentException("API key is not valid for an Authorization header.", nameof(apiKey));
+            }
+        }
+
+        HttpResponseMessage response;
+        try
+        {
+            response = await _httpClient.SendAsync(request, cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            // The caller actually cancelled: surface it as cancellation.
+            throw;
+        }
+        catch (OperationCanceledException ex)
+        {
+            // HttpClient's own timeout also surfaces as OperationCanceledException
+            // (with a TimeoutException inside) even when nobody cancelled.
+            throw new AiChatException("AI chat request timed out.", innerException: ex);
+        }
+        catch (HttpRequestException ex)
+        {
+            throw new AiChatException("AI chat request failed.", innerException: ex);
+        }
+
+        using (response)
+        {
+            string body = await ReadBodyCappedAsync(response, cancellationToken).ConfigureAwait(false);
+
+            if (!response.IsSuccessStatusCode)
+            {
+                string excerpt = SanitizeExcerpt(body, key);
+                string message = excerpt.Length == 0
+                    ? $"AI chat request failed with HTTP {(int)response.StatusCode} ({response.StatusCode})."
+                    : $"AI chat request failed with HTTP {(int)response.StatusCode} ({response.StatusCode}): {excerpt}";
+                throw new AiChatException(message, (int)response.StatusCode);
+            }
+
+            return ParseSuccess(body);
+        }
+    }
+
+    /// <summary>
+    /// Trims the key and rejects characters that are invalid in a Bearer token68
+    /// value. Error messages here never include the key itself.
+    /// </summary>
+    private static string? NormalizeApiKey(string? apiKey)
+    {
+        if (string.IsNullOrWhiteSpace(apiKey))
+        {
+            return null;
+        }
+
+        string trimmed = apiKey.Trim();
+        foreach (char c in trimmed)
+        {
+            if (!char.IsAsciiLetterOrDigit(c) && c is not ('-' or '.' or '_' or '~' or '+' or '/' or '='))
+            {
+                throw new ArgumentException("API key contains characters that are not valid in an Authorization header.", nameof(apiKey));
+            }
+        }
+
+        return trimmed;
+    }
+
+    /// <summary>
+    /// Reads at most <see cref="MaxResponseBodyBytes"/> of the body. Read failures
+    /// (other than caller cancellation) degrade to an empty string so the caller
+    /// still gets a well-formed <see cref="AiChatException"/> from the parse path.
+    /// </summary>
+    private static async Task<string> ReadBodyCappedAsync(HttpResponseMessage response, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await using Stream stream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
+            using MemoryStream buffer = new();
+            byte[] chunk = new byte[8192];
+            while (buffer.Length < MaxResponseBodyBytes)
+            {
+                int remaining = MaxResponseBodyBytes - (int)buffer.Length;
+                int read = await stream.ReadAsync(chunk.AsMemory(0, Math.Min(chunk.Length, remaining)), cancellationToken).ConfigureAwait(false);
+                if (read == 0)
+                {
+                    break;
+                }
+
+                await buffer.WriteAsync(chunk.AsMemory(0, read), cancellationToken).ConfigureAwait(false);
+            }
+
+            return Encoding.UTF8.GetString(buffer.ToArray());
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception)
+        {
+            return string.Empty;
+        }
+    }
+
+    /// <summary>Strips every occurrence of the api key first, then caps the excerpt at 200 chars.</summary>
+    private static string SanitizeExcerpt(string body, string? apiKey)
+    {
+        string excerpt = body;
+        if (!string.IsNullOrEmpty(apiKey))
+        {
+            excerpt = excerpt.Replace(apiKey, "***", StringComparison.Ordinal);
+
+            // Also strip a URL-escaped echo of the key, if it differs.
+            string escaped = Uri.EscapeDataString(apiKey);
+            if (!string.Equals(escaped, apiKey, StringComparison.Ordinal))
+            {
+                excerpt = excerpt.Replace(escaped, "***", StringComparison.Ordinal);
+            }
+        }
+
+        if (excerpt.Length > MaxErrorBodyChars)
+        {
+            excerpt = excerpt[..MaxErrorBodyChars];
+        }
+
+        return excerpt;
+    }
+
+    private static AiChatResult ParseSuccess(string body)
+    {
+        JsonDocument document;
+        try
+        {
+            document = JsonDocument.Parse(body);
+        }
+        catch (JsonException ex)
+        {
+            throw new AiChatException("AI response was not valid JSON.", innerException: ex);
+        }
+
+        using (document)
+        {
+            JsonElement root = document.RootElement;
+            if (root.ValueKind != JsonValueKind.Object)
+            {
+                throw new AiChatException("AI response had an unexpected shape.");
+            }
+
+            string? model = GetStringProperty(root, "model");
+
+            if (!root.TryGetProperty("choices", out JsonElement choices)
+                || choices.ValueKind != JsonValueKind.Array
+                || choices.GetArrayLength() == 0)
+            {
+                throw new AiChatException("AI response contained no choices.");
+            }
+
+            JsonElement first = choices[0];
+            string? content = first.ValueKind == JsonValueKind.Object
+                && first.TryGetProperty("message", out JsonElement message)
+                && message.ValueKind == JsonValueKind.Object
+                    ? GetStringProperty(message, "content")
+                    : null;
+            if (content is null)
+            {
+                throw new AiChatException("AI response had no message content in choices[0].");
+            }
+
+            string? finishReason = GetStringProperty(first, "finish_reason");
+            return new AiChatResult(content, model, finishReason);
+        }
+    }
+
+    private static string? GetStringProperty(JsonElement element, string name)
+    {
+        return element.TryGetProperty(name, out JsonElement value) && value.ValueKind == JsonValueKind.String
+            ? value.GetString()
+            : null;
+    }
+}

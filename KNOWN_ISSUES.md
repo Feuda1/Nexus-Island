@@ -29,3 +29,4 @@ _Дата проверки: 2026-12-14 (v0.1.0)._
 ## KI-6. Claude CLI subagent iterations — ✅ решено через fcc-claude (итерация 10)
 
 - Plain `claude -p` fails in shell context («Not logged in»); the `fcc-claude` wrapper (~/.local/bin/fcc-claude, Claude Code 2.1.345) is authenticated and smoke-tested headless («OK» reply). `scripts/run-iteration.ps1 -Agent` now prefers fcc-claude. Direct claude.exe subagent attempts: don't use until /login for CLI profile.
+- Наблюдение (итерация 11): headless-субагент через fcc-claude написал все файлы по ТЗ, но затем завис (процессы живы, CPU не растёт, dotnet-тестов нет; в логе только предупреждение, что csharp-lsp не найден). Основная сессия остановила дерево процессов и сама выполнила верификацию. Правило: после делегирования проверять не только завершение, но и прогресс (mtime файлов / CPU); зависшее дерево — убивать и забирать работу без потери.
