@@ -83,4 +83,31 @@ public class DevProjectParserTests
         string log = string.Join("\n", Enumerable.Range(0, 20).Select(i => $"h{i}\tsubject {i}\t{i} days ago"));
         Assert.Equal(5, DevProjectParser.ParseGitLog(log, max: 5).Count);
     }
+
+    [Theory]
+    [InlineData("main\n", "main")]
+    [InlineData("  feature/x-1  \r\n", "feature/x-1")]
+    [InlineData("main\nextra line", "main")]
+    public void ParseBranch_ValidNames(string? output, string expected)
+    {
+        Assert.Equal(expected, DevProjectParser.ParseBranch(output));
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("   ")]
+    [InlineData("two words")]
+    [InlineData("has\ttab")]
+    public void ParseBranch_Garbage_ReturnsNull(string? output)
+    {
+        Assert.Null(DevProjectParser.ParseBranch(output));
+    }
+
+    [Fact]
+    public void ParseBranch_DetachedHead_LiteralByDefaultNullableWithFlag()
+    {
+        Assert.Equal("HEAD", DevProjectParser.ParseBranch("HEAD\n"));
+        Assert.Null(DevProjectParser.ParseBranch("HEAD\n", detachedHeadIsBranch: false));
+    }
 }

@@ -1094,6 +1094,7 @@ public partial class MainWindow : Window
                     DevCurrentTask.Text = "Репозиторий не найден";
                     DevLastDone.Text = "Укажите NEXUS_ISLAND_REPO или установите проект в E:\\Projects\\NexusIsland.";
                     DevBacklog.Text = string.Empty;
+                    DevBranch.Text = string.Empty;
                     DevCommits.Text = string.Empty;
                     return;
                 }
@@ -1108,6 +1109,9 @@ public partial class MainWindow : Window
                     ? "Бэклог пуст"
                     : $"В бэклоге открыто: {snapshot.Backlog.OpenItems.Count} · " +
                       string.Join(", ", snapshot.Backlog.OpenItems.Take(6).Select(i => i.Id));
+                DevBranch.Text = string.IsNullOrWhiteSpace(snapshot.Branch)
+                    ? "Ветка: —"
+                    : $"Ветка: {snapshot.Branch}";
                 DevCommits.Text = snapshot.Commits.Count == 0
                     ? "Коммиты: —"
                     : string.Join("\n", snapshot.Commits.Take(4).Select(c => $"{c.Hash} {c.Subject} ({c.RelativeDate})"));

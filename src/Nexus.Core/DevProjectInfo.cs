@@ -83,6 +83,32 @@ public static class DevProjectParser
         return new DevBacklogInfo(open, done);
     }
 
+    /// <summary>
+    /// Parses `git rev-parse --abbrev-ref HEAD` output (DEV-2): a branch name,
+    /// or "HEAD" in detached state. Returns null for empty/garbage output —
+    /// the UI then shows an honest "—" instead of a fabricated branch.
+    /// </summary>
+    public static string? ParseBranch(string? output, bool detachedHeadIsBranch = true)
+    {
+        if (string.IsNullOrWhiteSpace(output))
+        {
+            return null;
+        }
+
+        string branch = output.Trim().Split('\n')[0].Trim();
+        if (branch.Length == 0 || branch.Contains(' ') || branch.Contains('\t'))
+        {
+            return null;
+        }
+
+        if (!detachedHeadIsBranch && string.Equals(branch, "HEAD", StringComparison.Ordinal))
+        {
+            return null;
+        }
+
+        return branch;
+    }
+
     /// <summary>Parses `git log --format=%h%x09%s%x09%cr` lines (tab-separated).</summary>
     public static IReadOnlyList<DevCommit> ParseGitLog(string? output, int max = 8)
     {

@@ -255,6 +255,8 @@
                                            TextWrapping="Wrap" />
                                 <TextBlock x:Name="DevBacklog" Style="{StaticResource Text.Secondary}" Margin="0,6,0,0"
                                            TextWrapping="Wrap" />
+                                <TextBlock x:Name="DevBranch" Style="{StaticResource Text.Caption}" Margin="0,6,0,0"
+                                           Text="" TextWrapping="Wrap" />
                                 <TextBlock x:Name="DevCommits" Style="{StaticResource Text.Caption}" Margin="0,8,0,0"
                                            TextWrapping="Wrap" />
                             </StackPanel>

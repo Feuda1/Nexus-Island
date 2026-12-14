@@ -19,7 +19,8 @@ internal sealed class DevProjectService
         string? RepoPath,
         DevProjectState State,
         DevBacklogInfo Backlog,
-        IReadOnlyList<DevCommit> Commits);
+        IReadOnlyList<DevCommit> Commits,
+        string? Branch = null);
 
     public static string? FindRepoRoot()
     {
@@ -58,7 +59,8 @@ internal sealed class DevProjectService
         var state = DevProjectParser.ParseState(ReadOrNull(Path.Combine(root, "PROJECT_STATE.md")));
         var backlog = DevProjectParser.ParseBacklog(ReadOrNull(Path.Combine(root, "BACKLOG.md")));
         var commits = ReadGitLog(root);
-        return new DevSnapshot(root, state, backlog, commits);
+        var branch = ReadGitBranch(root);
+        return new DevSnapshot(root, state, backlog, commits, branch);
     }
 
     private static string? ReadOrNull(string path)
@@ -73,6 +75,25 @@ internal sealed class DevProjectService
 
     private static IReadOnlyList<DevCommit> ReadGitLog(string root)
     {
+        string? output = RunGitReadOnly(root, "log", "--format=%h%x09%s%x09%cr", "-n", "8");
+        return output is null
+            ? Array.Empty<DevCommit>()
+            : DevProjectParser.ParseGitLog(output);
+    }
+
+    /// <summary>Current branch via `git rev-parse --abbrev-ref HEAD` (DEV-2); null on any failure.</summary>
+    private static string? ReadGitBranch(string root)
+    {
+        string? output = RunGitReadOnly(root, "rev-parse", "--abbrev-ref", "HEAD");
+        return DevProjectParser.ParseBranch(output);
+    }
+
+    /// <summary>Runs one read-only git command with the panel's 3s budget.
+    /// Returns stdout, or null on timeout/failure (stderr is drained by the
+    /// runtime but never surfaced — untrusted text stays out of the UI).</summary>
+    private static string? RunGitReadOnly(string root, params string[] args)
+    {
+        string label = args.Length > 0 ? args[0] : "git";
         try
         {
             var startInfo = new ProcessStartInfo("git")
@@ -84,28 +105,41 @@ internal sealed class DevProjectService
             };
             startInfo.ArgumentList.Add("-C");
             startInfo.ArgumentList.Add(root);
-            startInfo.ArgumentList.Add("log");
-            startInfo.ArgumentList.Add("--format=%h%x09%s%x09%cr");
-            startInfo.ArgumentList.Add("-n");
-            startInfo.ArgumentList.Add("8");
+            foreach (string arg in args)
+            {
+                startInfo.ArgumentList.Add(arg);
+            }
 
             using var process = Process.Start(startInfo);
-            if (process is null) return Array.Empty<DevCommit>();
+            if (process is null) return null;
 
             var outputTask = process.StandardOutput.ReadToEndAsync();
+            var errorTask = process.StandardError.ReadToEndAsync(); // drain: prevents pipe deadlock on chatty stderr
             if (!process.WaitForExit(3000))
             {
                 try { process.Kill(entireProcessTree: true); } catch { /* exiting anyway */ }
-                FileLogger.Write("dev panel: git log timed out");
-                return Array.Empty<DevCommit>();
+                FileLogger.Write($"dev panel: git {label} timed out");
+
+                // Reap the killed tree and let the pipe reads finish observed,
+                // instead of disposing the process under in-flight reads.
+                try { process.WaitForExit(1000); } catch { /* already gone */ }
+                Task.WhenAny(outputTask, Task.Delay(500)).GetAwaiter().GetResult();
+                Task.WhenAny(errorTask, Task.Delay(500)).GetAwaiter().GetResult();
+                return null;
             }
 
-            return DevProjectParser.ParseGitLog(outputTask.Result);
+            if (process.ExitCode != 0)
+            {
+                FileLogger.Write($"dev panel: git {label} exited {process.ExitCode}");
+                return null;
+            }
+
+            return outputTask.Result;
         }
         catch (Exception ex)
         {
-            FileLogger.Write($"dev panel git log failed: {ex.Message}");
-            return Array.Empty<DevCommit>();
+            FileLogger.Write($"dev panel git {label} failed: {ex.Message}");
+            return null;
         }
     }
 
