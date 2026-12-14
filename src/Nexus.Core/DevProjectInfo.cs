@@ -1,0 +1,154 @@
+namespace Nexus.Core;
+
+/// <summary>Parsed view of PROJECT_STATE.md (DEV-1). Missing sections stay null — never fabricated.</summary>
+public sealed record DevProjectState(
+    string? LastCompletedTask,
+    string? CurrentTask,
+    IReadOnlyList<string> Priorities,
+    IReadOnlyList<string> KnownProblems)
+{
+    public static DevProjectState Empty { get; } = new(null, null, Array.Empty<string>(), Array.Empty<string>());
+}
+
+/// <summary>Parsed view of BACKLOG.md.</summary>
+public sealed record DevBacklogInfo(
+    IReadOnlyList<DevBacklogItem> OpenItems,
+    IReadOnlyList<DevBacklogItem> DoneItems);
+
+public sealed record DevBacklogItem(string Id, string Title, string Status);
+
+/// <summary>One git commit line.</summary>
+public sealed record DevCommit(string Hash, string Subject, string RelativeDate);
+
+/// <summary>
+/// Pure parsers over the project's own markdown/git output (DEV-1).
+/// The shell feeds file contents in; nothing here touches disk or processes,
+/// so everything is unit-testable with literal fixtures.
+/// </summary>
+public static class DevProjectParser
+{
+    public static DevProjectState ParseState(string? markdown)
+    {
+        if (string.IsNullOrWhiteSpace(markdown))
+        {
+            return DevProjectState.Empty;
+        }
+
+        string? lastCompleted = FirstBulletAfter(markdown, "Последняя завершённая задача");
+        string? currentTask = FirstBulletAfter(markdown, "Текущая задача");
+        var priorities = BulletsAfter(markdown, "Ближайшие приоритеты");
+        var problems = BulletsAfter(markdown, "Известные проблемы");
+        return new DevProjectState(lastCompleted, currentTask, priorities, problems);
+    }
+
+    public static DevBacklogInfo ParseBacklog(string? markdown)
+    {
+        var open = new List<DevBacklogItem>();
+        var done = new List<DevBacklogItem>();
+        if (string.IsNullOrWhiteSpace(markdown))
+        {
+            return new DevBacklogInfo(open, done);
+        }
+
+        foreach (string rawLine in markdown.Split('\n'))
+        {
+            string line = rawLine.Trim();
+            if (!line.StartsWith("-", StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            // Item lines look like: - **KI-1 P0** — title...  or  - **KI-1 P0** — DONE ...
+            int boldStart = line.IndexOf("**", StringComparison.Ordinal);
+            int boldEnd = boldStart < 0 ? -1 : line.IndexOf("**", boldStart + 2, StringComparison.Ordinal);
+            if (boldStart < 0 || boldEnd < 0)
+            {
+                continue;
+            }
+
+            string idPart = line[(boldStart + 2)..boldEnd].Trim();
+            string id = idPart.Split(' ', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() ?? string.Empty;
+            if (id.Length == 0 || !id.Any(char.IsLetter) || !id.Any(char.IsDigit))
+            {
+                continue;
+            }
+
+            string rest = line[(boldEnd + 2)..].TrimStart('—', '-', ' ');
+            bool isDone = rest.StartsWith("DONE", StringComparison.OrdinalIgnoreCase)
+                          || idPart.Contains("DONE", StringComparison.OrdinalIgnoreCase);
+            var item = new DevBacklogItem(id, rest, isDone ? "DONE" : "TODO");
+            (isDone ? done : open).Add(item);
+        }
+
+        return new DevBacklogInfo(open, done);
+    }
+
+    /// <summary>Parses `git log --format=%h%x09%s%x09%cr` lines (tab-separated).</summary>
+    public static IReadOnlyList<DevCommit> ParseGitLog(string? output, int max = 8)
+    {
+        var result = new List<DevCommit>();
+        if (string.IsNullOrWhiteSpace(output))
+        {
+            return result;
+        }
+
+        foreach (string rawLine in output.Split('\n'))
+        {
+            string line = rawLine.TrimEnd('\r');
+            if (string.IsNullOrWhiteSpace(line)) continue;
+            var parts = line.Split('\t');
+            if (parts.Length < 3) continue;
+            result.Add(new DevCommit(parts[0].Trim(), parts[1].Trim(), parts[2].Trim()));
+            if (result.Count >= max) break;
+        }
+
+        return result;
+    }
+
+    private static string? FirstBulletAfter(string markdown, string heading)
+    {
+        var bullets = BulletsAfter(markdown, heading);
+        return bullets.FirstOrDefault();
+    }
+
+    /// <summary>Bullet lines ("- ...") under a "## Heading" section, until the next heading.</summary>
+    private static IReadOnlyList<string> BulletsAfter(string markdown, string heading)
+    {
+        var bullets = new List<string>();
+        bool inSection = false;
+        foreach (string rawLine in markdown.Split('\n'))
+        {
+            string line = rawLine.Trim();
+            if (line.StartsWith("##", StringComparison.Ordinal))
+            {
+                if (inSection) break;
+                inSection = line.Contains(heading, StringComparison.OrdinalIgnoreCase);
+                continue;
+            }
+
+            if (!inSection) continue;
+
+            string? text = null;
+            if (line.StartsWith("-", StringComparison.Ordinal))
+            {
+                text = line.TrimStart('-', ' ').Trim();
+            }
+            else
+            {
+                // Numbered list items ("1. ...") used for priorities in PROJECT_STATE.md.
+                int dot = line.IndexOf(". ", StringComparison.Ordinal);
+                if (dot > 0 && dot <= 3 && line[..dot].All(char.IsDigit))
+                {
+                    text = line[(dot + 2)..].Trim();
+                }
+            }
+
+            if (!string.IsNullOrEmpty(text))
+            {
+                bullets.Add(text);
+            }
+        }
+
+        return bullets;
+    }
+}

@@ -228,6 +228,21 @@
                             </StackPanel>
                         </Border>
 
+                        <!-- Development (DEV-1): real project state from the repo -->
+                        <Border Style="{StaticResource SectionCard}" Margin="0,0,0,10">
+                            <StackPanel>
+                                <TextBlock Text="Разработка Nexus Island" Style="{StaticResource Text.Caption}"
+                                           FontWeight="SemiBold" Margin="0,0,0,8" />
+                                <TextBlock x:Name="DevCurrentTask" Style="{StaticResource Text.Body}" TextWrapping="Wrap" Text="—" />
+                                <TextBlock x:Name="DevLastDone" Style="{StaticResource Text.Secondary}" Margin="0,4,0,0"
+                                           TextWrapping="Wrap" />
+                                <TextBlock x:Name="DevBacklog" Style="{StaticResource Text.Secondary}" Margin="0,6,0,0"
+                                           TextWrapping="Wrap" />
+                                <TextBlock x:Name="DevCommits" Style="{StaticResource Text.Caption}" Margin="0,8,0,0"
+                                           TextWrapping="Wrap" />
+                            </StackPanel>
+                        </Border>
+
                         <!-- Launcher -->
                         <Border Style="{StaticResource SectionCard}" Margin="0,0,0,10">
                             <StackPanel>

@@ -1,0 +1,86 @@
+using Nexus.Core;
+using Xunit;
+
+namespace Nexus.Tests;
+
+public class DevProjectParserTests
+{
+    private const string StateMd = """
+        # Состояние проекта
+
+        ## Последняя завершённая задача
+
+        - Итерация 6: CLIP-2 — изображения в буфере.
+
+        ## Текущая задача
+
+        - Итерация 7: MOD-1.
+
+        ## Ближайшие приоритеты
+
+        1. MOD-2
+        2. AI-1
+
+        ## Известные проблемы
+
+        - См. KNOWN_ISSUES.md. Главное — хоткеи.
+        """;
+
+    [Fact]
+    public void ParseState_ExtractsSections()
+    {
+        var state = DevProjectParser.ParseState(StateMd);
+        Assert.Contains("Итерация 6", state.LastCompletedTask);
+        Assert.Contains("Итерация 7", state.CurrentTask);
+        Assert.Contains(state.Priorities, p => p.Contains("MOD-2"));
+        Assert.Contains(state.KnownProblems, p => p.Contains("хоткеи"));
+    }
+
+    [Fact]
+    public void ParseState_EmptyInputIsEmptyNotFabricated()
+    {
+        var state = DevProjectParser.ParseState(null);
+        Assert.Null(state.LastCompletedTask);
+        Assert.Empty(state.Priorities);
+    }
+
+    private const string BacklogMd = """
+        # Бэклог
+
+        - **CORE-1 DONE** — готово.
+        - **UI-1 P0** — DONE (итерация 2): confirma.
+        - **DB-1 P1** — SQLite вместо JSON.
+        - просто буллет без id
+        - **SET-1 P1** — выбор монитора в UI.
+        """;
+
+    [Fact]
+    public void ParseBacklog_SplitsOpenAndDone()
+    {
+        var info = DevProjectParser.ParseBacklog(BacklogMd);
+        Assert.Equal(2, info.OpenItems.Count);
+        Assert.Contains(info.OpenItems, i => i.Id == "DB-1");
+        Assert.Contains(info.OpenItems, i => i.Id == "SET-1");
+        Assert.Equal(2, info.DoneItems.Count);
+        Assert.Contains(info.DoneItems, i => i.Id == "CORE-1");
+        Assert.Contains(info.DoneItems, i => i.Id == "UI-1");
+    }
+
+    [Fact]
+    public void ParseGitLog_TabSeparatedLines()
+    {
+        string log = "abc1234\tfeat: thing one\t2 hours ago\ndef5678\tfix: thing two\tyesterday\n\nbadline-without-tabs\n";
+        var commits = DevProjectParser.ParseGitLog(log);
+        Assert.Equal(2, commits.Count);
+        Assert.Equal("abc1234", commits[0].Hash);
+        Assert.Equal("feat: thing one", commits[0].Subject);
+        Assert.Equal("2 hours ago", commits[0].RelativeDate);
+    }
+
+    [Fact]
+    public void ParseGitLog_RespectsMax()
+    {
+        string log = string.Join("\n", Enumerable.Range(0, 20).Select(i => $"h{i}\tsubject {i}\t{i} days ago"));
+        Assert.Equal(5, DevProjectParser.ParseGitLog(log, max: 5).Count);
+    }
+}

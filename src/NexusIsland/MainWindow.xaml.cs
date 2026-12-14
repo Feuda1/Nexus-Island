@@ -50,6 +50,7 @@ public partial class MainWindow : Window
     private readonly NotificationsModule _notificationsModule = new();
     private readonly ModuleRegistry _registry = new();
     private readonly IsolatedModuleHost _isolatedHost = new();
+    private readonly DevProjectService _devService = new();
 
     private IslandState _state = IslandState.Idle;
     private IReadOnlyList<string> _failedHotkeys = Array.Empty<string>();
@@ -248,6 +249,7 @@ public partial class MainWindow : Window
 
         if (state == IslandState.Expanded)
         {
+            _ = RefreshDevUiAsync();
             RefreshMediaAsync();
             RefreshSystemUi(_systemModule.Monitor.Sample());
             RefreshVolumeUi();
@@ -800,6 +802,52 @@ public partial class MainWindow : Window
         bool currentlyMuted = AudioVolume.GetMute() ?? false;
         AudioVolume.SetMute(!currentlyMuted);
         VolumeIcon.Data = (Geometry)FindResource(currentlyMuted ? "Icon.Volume" : "Icon.Mute");
+    }
+
+    // ---------------------------------------------------------------- development (DEV-1)
+
+    private async Task RefreshDevUiAsync()
+    {
+        try
+        {
+            var snapshot = await _devService.LoadAsync();
+            await Dispatcher.InvokeAsync(() =>
+            {
+                if (snapshot.RepoPath is null)
+                {
+                    DevCurrentTask.Text = "Репозиторий не найден";
+                    DevLastDone.Text = "Укажите NEXUS_ISLAND_REPO или установите проект в E:\\Projects\\NexusIsland.";
+                    DevBacklog.Text = string.Empty;
+                    DevCommits.Text = string.Empty;
+                    return;
+                }
+
+                DevCurrentTask.Text = string.IsNullOrWhiteSpace(snapshot.State.CurrentTask)
+                    ? "Текущая задача не указана"
+                    : snapshot.State.CurrentTask;
+                DevLastDone.Text = string.IsNullOrWhiteSpace(snapshot.State.LastCompletedTask)
+                    ? string.Empty
+                    : "Готово: " + LastSentence(snapshot.State.LastCompletedTask);
+                DevBacklog.Text = snapshot.Backlog.OpenItems.Count == 0
+                    ? "Бэклог пуст"
+                    : $"В бэклоге открыто: {snapshot.Backlog.OpenItems.Count} · " +
+                      string.Join(", ", snapshot.Backlog.OpenItems.Take(6).Select(i => i.Id));
+                DevCommits.Text = snapshot.Commits.Count == 0
+                    ? "Коммиты: —"
+                    : string.Join("\n", snapshot.Commits.Take(4).Select(c => $"{c.Hash} {c.Subject} ({c.RelativeDate})"));
+            });
+        }
+        catch (Exception ex)
+        {
+            FileLogger.Write($"dev panel refresh failed: {ex.Message}");
+        }
+    }
+
+    private static string LastSentence(string text)
+    {
+        // Keep the card compact: last completed bullet can be long; show its tail clause.
+        string trimmed = text.Trim();
+        return trimmed.Length <= 220 ? trimmed : "…" + trimmed[^219..];
     }
 
     // ---------------------------------------------------------------- launcher
