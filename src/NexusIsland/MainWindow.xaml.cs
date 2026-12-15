@@ -1177,6 +1177,11 @@ public partial class MainWindow : Window
 
     private const string AiKeyName = "ai-api-key";
     private List<string>? _aiModels;
+
+    /// <summary>SRV-2: last known endpoint reachability — null until the first
+    /// /models check completes. Kept so ApplyTheme can repaint the dot from
+    /// the new theme's brushes instead of leaving it in the old theme's colors.</summary>
+    private bool? _aiEndpointReachable;
     private CancellationTokenSource? _aiStreamCts;
     private AiConversation? _conversation;
 
@@ -1327,6 +1332,11 @@ public partial class MainWindow : Window
         // Reflect sanitized values back (an invalid base URL falls back to the default).
         AiBaseUrlBox.Text = _settings.AiBaseUrl;
         AiModelBox.Text = _settings.AiModel;
+        // SRV-2: the endpoint value just changed (or was re-sanitized), so the
+        // last reachability verdict no longer describes it — back to grey
+        // until the next /models check. Note the manual-fetch path calls this
+        // BEFORE fetching, so the verdict is repainted right after anyway.
+        SetAiEndpointHealth(null);
     }
 
     private void AiSaveKey_Click(object sender, RoutedEventArgs e)
@@ -1423,6 +1433,28 @@ public partial class MainWindow : Window
     /// auto-switching entry point, so it becomes the selection when the current
     /// model is not offered by the endpoint.
     /// </summary>
+    /// <summary>SRV-2: paints the endpoint-health dot next to the model label.
+    /// Green = reachable (a /models response arrived, even an empty one),
+    /// red = unreachable/error, grey = not checked yet for the current
+    /// endpoint value. The state is remembered in _aiEndpointReachable so
+    /// ApplyTheme can repaint it from the new theme's brushes.</summary>
+    private void SetAiEndpointHealth(bool? reachable)
+    {
+        _aiEndpointReachable = reachable;
+        AiEndpointHealthDot.Fill = reachable switch
+        {
+            true => (Brush)FindResource("SuccessBrush"),
+            false => (Brush)FindResource("DangerBrush"),
+            null => (Brush)FindResource("TextSecondaryBrush"),
+        };
+        AiEndpointHealthDot.ToolTip = reachable switch
+        {
+            true => $"Эндпоинт доступен · проверено {DateTime.Now:HH:mm:ss}",
+            false => $"Эндпоинт недоступен · проверено {DateTime.Now:HH:mm:ss}",
+            null => "Здоровье эндпоинта: ещё не проверялся",
+        };
+    }
+
     private async Task RefreshAiModelsAsync(bool auto)
     {
         if (!auto)
@@ -1437,6 +1469,7 @@ public partial class MainWindow : Window
         }
         catch (ArgumentException ex)
         {
+            SetAiEndpointHealth(false);
             AiModelsStatus.Text = "Некорректный эндпоинт";
             if (!auto)
             {
@@ -1455,6 +1488,7 @@ public partial class MainWindow : Window
             using var client = new AiChatClient(config);
             IReadOnlyList<string> ids = await client.ListModelIdsAsync(apiKey);
             latency.Stop();
+            SetAiEndpointHealth(true);
             _aiModels = ids.ToList();
             AiModelsStatus.Text = ids.Count == 0
                 ? $"Эндпоинт не вернул модели · {latency.ElapsedMilliseconds} мс"
@@ -1478,6 +1512,7 @@ public partial class MainWindow : Window
         }
         catch (AiChatException ex)
         {
+            SetAiEndpointHealth(false);
             AiModelsStatus.Text = auto ? "FCC недоступен — укажите эндпоинт вручную" : ex.Message;
             if (!auto)
             {
@@ -1486,6 +1521,7 @@ public partial class MainWindow : Window
         }
         catch (ArgumentException ex)
         {
+            SetAiEndpointHealth(false);
             AiModelsStatus.Text = ex.Message;
             if (!auto)
             {
@@ -1494,6 +1530,7 @@ public partial class MainWindow : Window
         }
         catch (Exception ex)
         {
+            SetAiEndpointHealth(false);
             FileLogger.Write($"ai models fetch failed: {ex.Message}");
             AiModelsStatus.Text = "Не удалось получить модели";
         }
@@ -2193,6 +2230,10 @@ public partial class MainWindow : Window
 
         merged.Insert(0, themeDict);
         ApplyAccentPreset();
+        // SRV-2: the dot's Fill came from FindResource snapshots of the old
+        // theme — repaint from the new dictionary (same treatment as the
+        // other snapshot-brush sites refreshed on accent/theme change).
+        SetAiEndpointHealth(_aiEndpointReachable);
         UpdateThemeButtons();
     }
 

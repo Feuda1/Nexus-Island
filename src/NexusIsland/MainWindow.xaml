@@ -276,7 +276,13 @@
                                              PreviewMouseDown="AiInput_PreviewMouseDown" LostFocus="AiEndpoint_LostFocus" />
                                 </Border>
                                 <Grid Margin="0,0,0,4">
-                                    <TextBlock Text="Модель" Style="{StaticResource Text.Secondary}" VerticalAlignment="Center" />
+                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                        <Ellipse x:Name="AiEndpointHealthDot" Width="9" Height="9" Margin="0,0,6,0"
+                                                 VerticalAlignment="Center" Fill="{DynamicResource TextSecondaryBrush}"
+                                                 ToolTip="Здоровье эндпоинта: ещё не проверялся"
+                                                 AutomationProperties.Name="Здоровье эндпоинта" />
+                                        <TextBlock Text="Модель" Style="{StaticResource Text.Secondary}" VerticalAlignment="Center" />
+                                    </StackPanel>
                                     <Button x:Name="AiModelsButton" Content="Модели FCC" Click="AiFetchModels_Click"
                                             Style="{StaticResource IconButton}" Width="104" Height="24"
                                             HorizontalAlignment="Right" VerticalAlignment="Center"
@@ -434,7 +440,10 @@
                                               Data="{StaticResource Icon.Trash}" />
                                     </Button>
                                 </Grid>
-                                <StackPanel x:Name="NotificationList" Margin="0,6,0,0" />
+                                <ScrollViewer MaxHeight="430" VerticalScrollBarVisibility="Auto"
+                                              HorizontalScrollBarVisibility="Disabled" Margin="0,6,0,0">
+                                    <StackPanel x:Name="NotificationList" />
+                                </ScrollViewer>
                                 <Button x:Name="NotificationsMoreButton" Content="Показать ещё" Click="NotificationsMore_Click"
                                         Style="{StaticResource IconButton}" Width="170" Height="26" FontSize="11"
                                         Margin="0,6,0,0" HorizontalAlignment="Center" Visibility="Collapsed" />
