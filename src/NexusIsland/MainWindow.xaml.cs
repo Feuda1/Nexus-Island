@@ -2370,6 +2370,10 @@ public partial class MainWindow : Window
 
     // ---------------------------------------------------------------- launcher
 
+    // LAU-3: keyboard selection index into the CURRENT LauncherResults rows
+    // (session-only, never persisted; reset on query change, clamped on use).
+    private int _launcherSelectedIndex;
+
     private void RefreshLauncherUi(string query)
     {
         LauncherResults.Children.Clear();
@@ -2386,14 +2390,68 @@ public partial class MainWindow : Window
             return;
         }
 
-        foreach (var item in results)
+        _launcherSelectedIndex = LauncherSelection.Clamp(_launcherSelectedIndex, results.Count);
+        for (int i = 0; i < results.Count; i++)
         {
-            var row = BuildLauncherRow(item);
+            var row = BuildLauncherRow(results[i], i);
             LauncherResults.Children.Add(row);
+        }
+
+        ApplyLauncherSelectionHighlight();
+    }
+
+    /// <summary>LAU-3: highlighted row = CardBgBrush via resource REFERENCE
+    /// (not a FindResource snapshot — NOTIF-6 lesson: snapshots freeze the
+    /// old theme). Rows are rebuilt on every query/pin change and re-clamped.</summary>
+    private void ApplyLauncherSelectionHighlight()
+    {
+        // Button-ordinal enumeration (review): the raw Children index and the
+        // OfType<Button> ordinal used by Enter must never diverge.
+        int ordinal = 0;
+        foreach (var child in LauncherResults.Children)
+        {
+            if (child is not Button row) continue;
+            if (ordinal == _launcherSelectedIndex)
+            {
+                row.SetResourceReference(BackgroundProperty, "CardBgBrush");
+            }
+            else
+            {
+                row.Background = Brushes.Transparent;
+            }
+
+            ordinal++;
         }
     }
 
-    private UIElement BuildLauncherRow(LaunchItem item)
+    /// <summary>LAU-3 review: after a pin toggle rebuilds (and re-sorts) the
+    /// rows, selection follows the APP, not the stale position.</summary>
+    private void SelectLauncherById(string id)
+    {
+        int ordinal = 0;
+        foreach (var child in LauncherResults.Children)
+        {
+            if (child is not Button row) continue;
+            if (row.Tag is string tag && tag == id)
+            {
+                SetLauncherSelected(ordinal);
+                return;
+            }
+
+            ordinal++;
+        }
+    }
+
+    /// <summary>LAU-3: moves the keyboard selection (arrows/hover) and
+    /// repaints the highlight in place — no full results rebuild.</summary>
+    private void SetLauncherSelected(int index)
+    {
+        int count = LauncherResults.Children.OfType<Button>().Count();
+        _launcherSelectedIndex = LauncherSelection.Clamp(index, count);
+        ApplyLauncherSelectionHighlight();
+    }
+
+    private UIElement BuildLauncherRow(LaunchItem item, int rowIndex)
     {
         var panel = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 2, 0, 2) };
         var tile = new Border
@@ -2459,12 +2517,14 @@ public partial class MainWindow : Window
 
             _settingsStore.Save(_settings);
             RefreshLauncherUi(SearchBox.Text);
+            SelectLauncherById(item.Id); // LAU-3 review: selection follows the app across the re-sort
         };
         panel.Children.Add(pinButton);
 
         var button = new Button
         {
             Content = panel,
+            Tag = item.Id, // LAU-3 review: identity for selection-follows-app
             Background = Brushes.Transparent,
             BorderThickness = new Thickness(0),
             HorizontalContentAlignment = HorizontalAlignment.Stretch,
@@ -2472,6 +2532,9 @@ public partial class MainWindow : Window
             Cursor = Cursors.Hand,
             Focusable = false,
         };
+        // LAU-3: hovering a row makes it the keyboard selection, so Enter
+        // launches what the eye is on (mouse and keyboard agree).
+        button.MouseEnter += (_, _) => SetLauncherSelected(rowIndex);
         button.Click += (_, _) =>
         {
             if (_launcherModule.Service.Launch(item))
@@ -2493,14 +2556,40 @@ public partial class MainWindow : Window
     private void SearchBox_TextChanged(object sender, TextChangedEventArgs e)
     {
         if (LauncherResults is null) return; // during InitializeComponent
+        _launcherSelectedIndex = 0; // LAU-3: a new query starts at the top hit
         RefreshLauncherUi(SearchBox.Text);
     }
 
-    private void SearchBox_KeyDown(object sender, KeyEventArgs e)
+    // LAU-3 review (live-diagnosed): Preview (tunnel) instead of KeyDown —
+    // the TextBox class handler marks Up/Down handled (line-move semantics)
+    // BEFORE instance KeyDown handlers in the bubble phase, so arrows would
+    // never reach us. In Preview we intercept first and mark handled.
+    private void SearchBox_PreviewKeyDown(object sender, KeyEventArgs e)
     {
-        if (e.Key == Key.Enter && LauncherResults.Children.Count > 0 && LauncherResults.Children[0] is Button button)
+        // LAU-3 review: modified chords (Ctrl/Shift+arrows = text selection,
+        // Ctrl+Enter, ...) belong to the TextBox, not the selection/launch.
+        if (Keyboard.Modifiers != ModifierKeys.None) return;
+
+        int rowCount = LauncherResults.Children.OfType<Button>().Count();
+        if (e.Key == Key.Down && rowCount > 0)
         {
-            button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            SetLauncherSelected(LauncherSelection.Move(_launcherSelectedIndex, +1, rowCount));
+            e.Handled = true;
+        }
+        else if (e.Key == Key.Up && rowCount > 0)
+        {
+            SetLauncherSelected(LauncherSelection.Move(_launcherSelectedIndex, -1, rowCount));
+            e.Handled = true;
+        }
+        else if (e.Key == Key.Enter && rowCount > 0)
+        {
+            // LAU-3: Enter launches the SELECTED row (previously always row 0).
+            int index = LauncherSelection.Clamp(_launcherSelectedIndex, rowCount);
+            var rows = LauncherResults.Children.OfType<Button>().ToList();
+            if (index < rows.Count)
+            {
+                rows[index].RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            }
             e.Handled = true;
         }
         else if (e.Key == Key.Escape)

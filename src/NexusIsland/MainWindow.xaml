@@ -405,7 +405,7 @@
                                               Stroke="{DynamicResource TextTertiaryBrush}" StrokeThickness="1.6"
                                               Data="{StaticResource Icon.Search}" VerticalAlignment="Center" />
                                         <TextBox x:Name="SearchBox" Grid.Column="1" Style="{StaticResource SearchBox}"
-                                                 TextChanged="SearchBox_TextChanged" KeyDown="SearchBox_KeyDown" />
+                                                 TextChanged="SearchBox_TextChanged" PreviewKeyDown="SearchBox_PreviewKeyDown" />
                                     </Grid>
                                 </Border>
                                 <StackPanel x:Name="LauncherResults" />
