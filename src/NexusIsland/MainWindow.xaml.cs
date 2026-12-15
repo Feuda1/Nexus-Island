@@ -2057,6 +2057,15 @@ public partial class MainWindow : Window
         }
 
         _notificationsModule.Items.Clear();
+        _notificationsShown = 5;
+        RefreshNotificationUi();
+    }
+
+    private int _notificationsShown = 5;
+
+    private void NotificationsMore_Click(object sender, RoutedEventArgs e)
+    {
+        _notificationsShown += 5;
         RefreshNotificationUi();
     }
 
@@ -2067,7 +2076,8 @@ public partial class MainWindow : Window
         var items = _notificationsModule.Items;
         NotificationEmpty.Text = "Нет уведомлений.";
         NotificationEmpty.Visibility = items.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
-        foreach (var item in items.Take(5))
+        int rendered = Math.Min(items.Count, _notificationsShown);
+        foreach (var item in items.Take(rendered))
         {
             NotificationList.Children.Add(new TextBlock
             {
@@ -2077,6 +2087,12 @@ public partial class MainWindow : Window
                 MaxWidth = 380,
                 Margin = new Thickness(0, 0, 0, 4),
             });
+        }
+
+        NotificationsMoreButton.Visibility = items.Count > rendered ? Visibility.Visible : Visibility.Collapsed;
+        if (items.Count > rendered)
+        {
+            NotificationsMoreButton.Content = $"Показать ещё ({items.Count - rendered})";
         }
     }
 

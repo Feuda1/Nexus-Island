@@ -435,6 +435,9 @@
                                     </Button>
                                 </Grid>
                                 <StackPanel x:Name="NotificationList" Margin="0,6,0,0" />
+                                <Button x:Name="NotificationsMoreButton" Content="Показать ещё" Click="NotificationsMore_Click"
+                                        Style="{StaticResource IconButton}" Width="170" Height="26" FontSize="11"
+                                        Margin="0,6,0,0" HorizontalAlignment="Center" Visibility="Collapsed" />
                                 <TextBlock x:Name="NotificationEmpty" Style="{StaticResource Text.Secondary}"
                                            Text="Нет уведомлений." />
                             </StackPanel>
