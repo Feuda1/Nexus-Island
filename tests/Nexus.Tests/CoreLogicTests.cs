@@ -117,6 +117,47 @@ public class ClipboardHistoryTests
     }
 
     [Fact]
+    public void DisplayOrder_PinnedFirst_NewestWithinGroups()
+    {
+        var history = new ClipboardHistory();
+        history.Add("old-pinned");
+        history.TogglePin(history.Entries[0].Id);
+        history.Add("middle");
+        history.Add("newest-pinned");
+        history.TogglePin(history.Entries[0].Id);
+        history.Add("brand-new");
+
+        var display = history.DisplayOrder.Select(e => e.Text).ToArray();
+        Assert.Equal(new[] { "newest-pinned", "old-pinned", "brand-new", "middle" }, display);
+    }
+
+    [Fact]
+    public void DisplayOrder_DoesNotMutateStorageOrder()
+    {
+        var history = new ClipboardHistory();
+        history.Add("a");
+        history.TogglePin(history.Entries[0].Id);
+        history.Add("b");
+
+        _ = history.DisplayOrder;
+        // Storage order (Entries) stays newest-first regardless of pins.
+        Assert.Equal(new[] { "b", "a" }, history.Entries.Select(e => e.Text).ToArray());
+    }
+
+    [Fact]
+    public void Filter_KeepsPinnedFirstWithinMatches()
+    {
+        var history = new ClipboardHistory();
+        history.Add("cat older");
+        history.Add("cat pinned");
+        history.TogglePin(history.Entries[0].Id);
+        history.Add("cat newest");
+
+        var filtered = history.Filter("cat").Select(e => e.Text).ToArray();
+        Assert.Equal(new[] { "cat pinned", "cat newest", "cat older" }, filtered);
+    }
+
+    [Fact]
     public void Cap_KeepsNewestUnpinnedAndAllPinned()
     {
         var history = new ClipboardHistory();

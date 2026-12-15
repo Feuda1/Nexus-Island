@@ -51,6 +51,13 @@ public sealed class ClipboardHistory
 
     public IReadOnlyList<ClipboardEntry> Entries => _entries;
 
+    /// <summary>Display order for the clipboard page (CLIP-4): pinned entries
+    /// first (newest first within each group — OrderByDescending is stable,
+    /// so storage order is preserved inside the groups). The underlying
+    /// _entries/storage order is untouched; persistence keeps working.</summary>
+    public IReadOnlyList<ClipboardEntry> DisplayOrder =>
+        _entries.OrderByDescending(e => e.IsPinned).ToList();
+
     public ClipboardAddResult Add(string? text)
     {
         if (string.IsNullOrWhiteSpace(text) || text.Length > MaxTextLength)
@@ -104,17 +111,19 @@ public sealed class ClipboardHistory
     /// Entries matching a search query (CLIP-3): case-insensitive substring of
     /// the text for text entries; image entries match the "image"/"изображ"
     /// label (they have no text). Null/blank query returns every entry.
-    /// Order (newest first) is preserved; history itself is not mutated.
+    /// Order is the CLIP-4 display order (pinned first, newest within each
+    /// group); history itself is not mutated.
     /// </summary>
     public IReadOnlyList<ClipboardEntry> Filter(string? query)
     {
+        IReadOnlyList<ClipboardEntry> ordered = DisplayOrder;
         if (string.IsNullOrWhiteSpace(query))
         {
-            return _entries.ToList();
+            return ordered;
         }
 
         string needle = query.Trim();
-        return _entries.Where(entry => entry.Kind == ClipboardEntryKind.Image
+        return ordered.Where(entry => entry.Kind == ClipboardEntryKind.Image
             ? ImageLabelMatches(needle)
             : entry.Text.Contains(needle, StringComparison.OrdinalIgnoreCase)).ToList();
     }
