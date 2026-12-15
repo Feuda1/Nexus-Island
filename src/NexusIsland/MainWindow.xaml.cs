@@ -1249,9 +1249,86 @@ public partial class MainWindow : Window
         }
     }
 
+    // MED-5: session chip tapped — the service re-picks by KEY (review: a
+    // positional Tag from a stale snapshot could select the wrong app after
+    // re-enumeration) and raises Changed, flowing back through
+    // RefreshMediaAsync like any SMTC event.
+    private void MediaSessionChip_Click(object sender, RoutedEventArgs e)
+    {
+        if (_loadingSettings) return;
+
+        if (sender is Button { Tag: string key })
+        {
+            _ = _mediaModule.Service.SelectSessionByKeyAsync(key);
+        }
+    }
+
+    private string? _mediaChipSignature; // MED-5: chips rebuild only on change (1s tick-safe)
+
+    // MED-5 review: chips snapshot theme brushes via SetThemeButtonState, so
+    // a theme/accent switch must force a rebuild (signature reset + repaint
+    // from the last state). Null-safe on the ctor path (no media state yet).
+    private void RepaintMediaSessionChips()
+    {
+        _mediaChipSignature = null;
+        if (_lastMediaState is { } state)
+        {
+            RefreshMediaSessionChips(state);
+        }
+    }
+
+    private void RefreshMediaSessionChips(MediaService.MediaState media)
+    {
+        string signature = media.Sessions is null
+            ? "<none>"
+            : string.Join("|", media.Sessions.Select(s => $"{s.Index}:{s.Key}:{(s.IsPlaying ? 1 : 0)}"))
+              + $"#{media.SelectedSessionIndex}";
+        if (signature == _mediaChipSignature)
+        {
+            return;
+        }
+
+        _mediaChipSignature = signature;
+        MediaSessionPanel.Children.Clear();
+        MediaSessionPanel.Visibility = MediaSessionPicker.ShouldShowSwitcher(media.Sessions)
+            ? Visibility.Visible
+            : Visibility.Collapsed;
+        if (media.Sessions is null)
+        {
+            return;
+        }
+
+        foreach (var info in media.Sessions)
+        {
+            string label = ForegroundLabel.FormatSourceApp(info.Key);
+            if (label.Length == 0)
+            {
+                label = $"Сессия {info.Index + 1}";
+            }
+
+            var chip = new Button
+            {
+                Content = info.IsPlaying ? $"▶ {label}" : label,
+                Tag = info.Key,
+                Style = (Style)FindResource("IconButton"),
+                // IconButton fixes Width=28 — chips must size to content.
+                Width = double.NaN,
+                Height = 22,
+                MaxWidth = 110,
+                FontSize = 10,
+                Padding = new Thickness(8, 0, 8, 0),
+                Margin = new Thickness(0, 0, 6, 0),
+            };
+            chip.Click += MediaSessionChip_Click;
+            SetThemeButtonState(chip, info.Index == media.SelectedSessionIndex);
+            MediaSessionPanel.Children.Add(chip);
+        }
+    }
+
     private void ApplyMediaState(MediaService.MediaState media)
     {
         _lastMediaState = media;
+        RefreshMediaSessionChips(media);
         if (!media.IsAvailable || string.IsNullOrWhiteSpace(media.Title))
         {
             MediaTitle.Text = "Ничего не воспроизводится";
@@ -2794,6 +2871,7 @@ public partial class MainWindow : Window
         // before LoadSettingsIntoUi builds chips the first time; the
         // panel exists by then and an empty rebuild is harmless).
         RefreshPageTabChips();
+        RepaintMediaSessionChips();
         UpdateThemeButtons();
     }
 
@@ -2892,6 +2970,7 @@ public partial class MainWindow : Window
         RefreshLauncherUi(SearchBox.Text ?? string.Empty);
         RefreshAccentPresetChips();
         RefreshPageTabChips();
+        RepaintMediaSessionChips();
     }
 
     private void RefreshAccentPresetChips()

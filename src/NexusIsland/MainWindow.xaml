@@ -161,6 +161,9 @@
                                           Stroke="{DynamicResource TextTertiaryBrush}" StrokeThickness="1.5"
                                           Data="{StaticResource Icon.Music}" VerticalAlignment="Center" />
                                 </Grid>
+                                <Grid Margin="0,6,0,0">
+                                    <WrapPanel x:Name="MediaSessionPanel" Visibility="Collapsed" />
+                                </Grid>
                                 <ProgressBar x:Name="MediaProgress" Height="4" Minimum="0" Maximum="100" Value="0"
                                              Margin="0,10,0,4" Foreground="{DynamicResource AccentBrush}"
                                              Background="{DynamicResource TrackBgBrush}" BorderThickness="0" />
