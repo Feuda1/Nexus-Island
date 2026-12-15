@@ -61,6 +61,45 @@ public static class CommitSubjectFormatter
 }
 
 /// <summary>
+/// DEV-9: one-line repository summary for the Home page. Built ONLY from
+/// snapshot facts the Dev card already shows (branch, dirty count, open
+/// backlog count); "" hides the line — no repo, no fabricated status.
+/// Unknown dirty (-1: git unavailable) is omitted, never reported as clean;
+/// unknown branch (null/blank) falls back to "ветка: —" only when other real
+/// facts exist. Sync offset stays Dev-card-only (too much for one line).
+/// </summary>
+public static class DevSummaryFormatter
+{
+    public static string Format(string? branch, int dirtyCount, int openBacklogCount)
+    {
+        // One-line contract: control chars from any upstream shape become
+        // spaces (a literal \n would break the single-line layout).
+        string? cleanBranch = branch is null
+            ? null
+            : new string(branch.Select(c => char.IsControl(c) ? ' ' : c).ToArray()).Trim();
+        string branchPart = string.IsNullOrWhiteSpace(cleanBranch) ? "ветка: —" : $"ветка: {cleanBranch}";
+        string dirtyPart = dirtyCount switch
+        {
+            0 => "чисто",
+            > 0 => $"изменений: {dirtyCount}",
+            _ => string.Empty, // -1 unknown (git unavailable) — omit, never claim clean
+        };
+        string backlogPart = openBacklogCount > 0 ? $"открыто задач: {openBacklogCount}" : string.Empty;
+
+        // No facts at all (blank branch, dirty unknown, no open items) → "".
+        if (string.IsNullOrWhiteSpace(cleanBranch) && dirtyCount < 0 && openBacklogCount <= 0)
+        {
+            return string.Empty;
+        }
+
+        var parts = new[] { branchPart, dirtyPart, backlogPart }
+            .Where(p => p.Length > 0)
+            .ToArray();
+        return "Репозиторий: " + string.Join(" · ", parts);
+    }
+}
+
+/// <summary>
 /// Pure parsers over the project's own markdown/git output (DEV-1).
 /// The shell feeds file contents in; nothing here touches disk or processes,
 /// so everything is unit-testable with literal fixtures.

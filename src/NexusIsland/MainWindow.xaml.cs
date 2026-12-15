@@ -38,7 +38,9 @@ public partial class MainWindow : Window
         [IslandState.Focus] = new(150, 36, 18),
         [IslandState.Hover] = new(340, 52, 26),
         [IslandState.Notification] = new(360, 64, 28),
-        [IslandState.Expanded] = new(430, 600, 24),
+        // DEV-9: 600 → 636 — the Home summary line measured 634px of content
+        // (media playing, all system rows); +12 headroom over the flush fit.
+        [IslandState.Expanded] = new(430, 636, 24),
         [IslandState.Hidden] = new(240, 44, 22),
     };
 
@@ -1665,6 +1667,23 @@ public partial class MainWindow : Window
                     return; // superseded by a newer refresh (review)
                 }
                 _lastDevRepoPath = snapshot.RepoPath;
+                // DEV-9: Home page one-liner from the SAME snapshot (single
+                // writer, generation-guarded like the card). Null repo or an
+                // all-empty format hides the line — never a stale/fabricated one.
+                if (snapshot.RepoPath is null)
+                {
+                    HomeDevSummary.Visibility = Visibility.Collapsed;
+                    HomeDevSummary.Text = string.Empty;
+                }
+                else
+                {
+                    string summary = DevSummaryFormatter.Format(
+                        snapshot.Branch, snapshot.DirtyCount, snapshot.Backlog.OpenItems.Count);
+                    HomeDevSummary.Text = summary;
+                    HomeDevSummary.Visibility = summary.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+                    HomeDevSummary.ToolTip = $"Репозиторий: {snapshot.RepoPath}";
+                }
+
                 // DEV-7: the button tooltip always names the effective repo.
                 DevFolderButton.ToolTip = snapshot.RepoPath is null
                     ? "Репозиторий не найден — выберите папку кнопкой «Папка…»"

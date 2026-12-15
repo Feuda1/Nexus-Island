@@ -136,6 +136,11 @@
                 </WrapPanel>
 
                 <Grid Grid.Row="2" Margin="12,2,12,10">
+                    <!-- DEV-9 review: Home scrolls like every other tall page —
+                         content height varies at runtime (media sessions, wrapped
+                         lines); a fixed-height fit re-clips the last row silently. -->
+                    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
+                                  PreviewMouseWheel="ScrollViewer_PreviewMouseWheel">
                     <StackPanel x:Name="PageHome">
 
                         <!-- Now Playing -->
@@ -221,7 +226,7 @@
                                     <StackPanel Grid.Column="0" Margin="0,0,8,0">
                                         <TextBlock Text="CPU" Style="{StaticResource Text.Caption}" />
                                         <TextBlock x:Name="SysCpu" Style="{StaticResource Text.Metric}" FontSize="17" Text="—" />
-                                        <ProgressBar x:Name="SysCpuBar" Height="4" Minimum="0" Maximum="100" Margin="0,4,0,10"
+                                        <ProgressBar x:Name="SysCpuBar" Height="4" Minimum="0" Maximum="100" Margin="0,4,0,6"
                                                      Foreground="{DynamicResource AccentBrush}" Background="{DynamicResource TrackBgBrush}" BorderThickness="0" />
                                         <TextBlock Text="GPU" Style="{StaticResource Text.Caption}" />
                                         <TextBlock x:Name="SysGpu" Style="{StaticResource Text.Metric}" FontSize="17" Text="—" />
@@ -233,7 +238,7 @@
                                         <TextBlock Text="Память" Style="{StaticResource Text.Caption}" />
                                         <TextBlock x:Name="SysRam" Style="{StaticResource Text.Metric}" FontSize="17" Text="—" />
                                         <TextBlock x:Name="SysRamFree" Style="{StaticResource Text.Secondary}" Text="" />
-                                        <ProgressBar x:Name="SysRamBar" Height="4" Minimum="0" Maximum="100" Margin="0,4,0,10"
+                                        <ProgressBar x:Name="SysRamBar" Height="4" Minimum="0" Maximum="100" Margin="0,4,0,6"
                                                      Foreground="{DynamicResource AccentBrush}" Background="{DynamicResource TrackBgBrush}" BorderThickness="0" />
                                         <TextBlock Text="Сеть ↓ / ↑" Style="{StaticResource Text.Caption}" />
                                         <TextBlock x:Name="SysNetwork" Style="{StaticResource Text.Metric}" FontSize="13" Text="—" />
@@ -244,16 +249,20 @@
                                         <TextBlock x:Name="SysUptime" Style="{StaticResource Text.Secondary}" Text="" />
                                     </StackPanel>
                                 </Grid>
-                                <TextBlock x:Name="SysTop" Style="{StaticResource Text.Caption}" Margin="0,10,0,0"
+                                <TextBlock x:Name="SysTop" Style="{StaticResource Text.Caption}" Margin="0,6,0,0"
                                            TextWrapping="Wrap" />
                                 <TextBlock x:Name="SysCpuTop" Style="{StaticResource Text.Caption}"
                                            TextWrapping="Wrap" Text="" />
                                 <TextBlock x:Name="ForegroundText" Style="{StaticResource Text.Caption}" Margin="0,4,0,0"
                                            Text="Активно: —" TextTrimming="CharacterEllipsis" />
+                                <!-- DEV-9: one-line repo summary from the last dev snapshot; Collapsed until a refresh supplies real facts. -->
+                                <TextBlock x:Name="HomeDevSummary" Style="{StaticResource Text.Secondary}" Margin="0,2,0,0"
+                                           Text="" TextTrimming="CharacterEllipsis" Visibility="Collapsed" />
                             </StackPanel>
                         </Border>
 
                     </StackPanel>
+                    </ScrollViewer>
 
                         <!-- Development (DEV-1): real project state from the repo -->
                         <Border x:Name="DevCard" Style="{StaticResource SectionCard}" Visibility="Collapsed">

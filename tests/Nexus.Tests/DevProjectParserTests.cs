@@ -200,3 +200,71 @@ public class DevProjectParserTests
         Assert.Equal(1, behind);
     }
 }
+
+/// <summary>DEV-9: Home-page one-liner — only real snapshot facts, "" hides.</summary>
+public class DevSummaryFormatterTests
+{
+    [Fact]
+    public void FullFacts_AllPartsShown()
+    {
+        Assert.Equal("Репозиторий: ветка: main · изменений: 3 · открыто задач: 5",
+            DevSummaryFormatter.Format("main", dirtyCount: 3, openBacklogCount: 5));
+    }
+
+    [Fact]
+    public void CleanTree_SaysClean()
+    {
+        Assert.Equal("Репозиторий: ветка: master · чисто",
+            DevSummaryFormatter.Format("master", dirtyCount: 0, openBacklogCount: 0));
+    }
+
+    [Fact]
+    public void UnknownDirty_OmittedNeverClaimedClean()
+    {
+        Assert.Equal("Репозиторий: ветка: main · открыто задач: 2",
+            DevSummaryFormatter.Format("main", dirtyCount: -1, openBacklogCount: 2));
+        Assert.DoesNotContain("чисто", DevSummaryFormatter.Format("main", -1, 2));
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("   ")]
+    public void MissingBranch_WithOtherFacts_ShowsDash(string? branch)
+    {
+        Assert.Equal("Репозиторий: ветка: — · чисто",
+            DevSummaryFormatter.Format(branch, dirtyCount: 0, openBacklogCount: 0));
+    }
+
+    [Theory]
+    [InlineData(null, -1, 0)]
+    [InlineData("", -1, 0)]
+    [InlineData("  ", -1, -3)]
+    public void NoFactsAtAll_HidesLine(string? branch, int dirtyCount, int openCount)
+    {
+        Assert.Equal(string.Empty, DevSummaryFormatter.Format(branch, dirtyCount, openCount));
+    }
+
+    [Fact]
+    public void Branch_IsTrimmed()
+    {
+        Assert.Equal("Репозиторий: ветка: dev · чисто",
+            DevSummaryFormatter.Format("  dev  ", dirtyCount: 0, openBacklogCount: 0));
+    }
+
+    [Fact]
+    public void Branch_ControlChars_BecomeSpacesOneLine()
+    {
+        // Review hardening: Format is public Core API — a newline must never
+        // break the one-line contract.
+        string line = DevSummaryFormatter.Format("fea\nture", dirtyCount: 0, openBacklogCount: 0);
+        Assert.Equal("Репозиторий: ветка: fea ture · чисто", line);
+        Assert.DoesNotContain('\n', line);
+    }
+
+    [Fact]
+    public void OtherNegatives_AreUnknownNotClean()
+    {
+        Assert.Equal("Репозиторий: ветка: main", DevSummaryFormatter.Format("main", dirtyCount: -2, openBacklogCount: -1));
+    }
+}

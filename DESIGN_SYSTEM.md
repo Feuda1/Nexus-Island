@@ -23,7 +23,7 @@ Segoe UI Variable Text → Segoe UI. Шкала: Title 15 SemiBold, Body 13, Sec
 
 ## Формы и размеры состояний
 
-Idle 240×44 r22 · Focus 150×36 r18 · Hover 340×52 r26 · Notification 360×64 r28 · Expanded 430×600 r24. Все умножаются на настройку Scale (0.85–1.30). Анимации: CubicEase 280 мс; Expanded — BackEase (лёгкий overshoot) 360 мс; кроссфейд контента 180 мс.
+Idle 240×44 r22 · Focus 150×36 r18 · Hover 340×52 r26 · Notification 360×64 r28 · Expanded 430×636 r24 (DEV-9: 600→636 под строку репозитория на Главной; PageHome теперь в ScrollViewer — высота контента плавает). Все умножаются на настройку Scale (0.85–1.30). Анимации: CubicEase 280 мс; Expanded — BackEase (лёгкий overshoot) 360 мс; кроссфейд контента 180 мс.
 
 ## Правила
 
