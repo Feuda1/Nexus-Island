@@ -49,4 +49,35 @@ public static class UpdateCheckPolicy
     /// attempts count too — retrying on the next launch three days later
     /// is fine, hammering hourly is not.</summary>
     public static long Stamp(DateTimeOffset now) => now.ToUnixTimeSeconds();
+
+    /// <summary>
+    /// UPD-3: "Последняя проверка: …" line for the Updates page. Reuses
+    /// <see cref="RelativeTime.Format"/> ("2 часа назад"); a never-checked
+    /// stamp (≤ 0) reads "ещё не проверялось". Absurd stamps (out of
+    /// DateTimeOffset range) degrade to "ещё не проверялось" instead of
+    /// throwing. `now` is injected for tests, same as RelativeTime.
+    /// </summary>
+    public static string FormatLastCheckedLine(long lastCheckUnixSeconds, DateTimeOffset now)
+    {
+        if (lastCheckUnixSeconds <= 0)
+        {
+            return "Последняя проверка: ещё не проверялось";
+        }
+
+        DateTimeOffset stamp;
+        try
+        {
+            // ToLocalTime is load-bearing: FromUnixTimeSeconds yields offset
+            // +00:00 while callers pass DateTimeOffset.Now (local offset),
+            // and RelativeTime compares each value's .Date in its own offset
+            // frame — mixed frames mislabel "вчера HH:mm" by the UTC offset.
+            stamp = DateTimeOffset.FromUnixTimeSeconds(lastCheckUnixSeconds).ToLocalTime();
+        }
+        catch (ArgumentOutOfRangeException)
+        {
+            return "Последняя проверка: ещё не проверялось";
+        }
+
+        return $"Последняя проверка: {RelativeTime.Format(stamp, now)}";
+    }
 }

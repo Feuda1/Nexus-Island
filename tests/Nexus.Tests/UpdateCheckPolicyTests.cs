@@ -67,4 +67,59 @@ public class UpdateCheckPolicyTests
         Assert.False(UpdateCheckPolicy.IsDue(true, false, stamped, Now));
         Assert.True(UpdateCheckPolicy.IsDue(true, false, stamped, Now.Add(UpdateCheckPolicy.Interval)));
     }
+
+    // UPD-3: "Последняя проверка: …" line for the Updates page.
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(-5)]
+    public void LastCheckedLine_NeverChecked(long last)
+    {
+        Assert.Equal("Последняя проверка: ещё не проверялось",
+            UpdateCheckPolicy.FormatLastCheckedLine(last, Now));
+    }
+
+    [Fact]
+    public void LastCheckedLine_Unrepresentable_DegradesInsteadOfThrowing()
+    {
+        Assert.Equal("Последняя проверка: ещё не проверялось",
+            UpdateCheckPolicy.FormatLastCheckedLine(long.MaxValue, Now));
+    }
+
+    [Fact]
+    public void LastCheckedLine_JustNow()
+    {
+        Assert.Equal("Последняя проверка: сейчас",
+            UpdateCheckPolicy.FormatLastCheckedLine(Now.ToUnixTimeSeconds(), Now));
+    }
+
+    [Fact]
+    public void LastCheckedLine_TwoHoursAgo()
+    {
+        Assert.Equal("Последняя проверка: 2 часа назад",
+            UpdateCheckPolicy.FormatLastCheckedLine(DaysAgo(2.0 / 24), Now));
+    }
+
+    [Fact]
+    public void LastCheckedLine_Yesterday()
+    {
+        // RelativeTime renders yesterday as "вчера HH:mm" in the LOCAL frame:
+        // the formatter converts the unix stamp via ToLocalTime() before
+        // formatting (unix seconds carry offset +00:00, Now is local — mixed
+        // frames would mislabel the day/time by the UTC offset).
+        var localNow = new DateTimeOffset(2026, 12, 15, 12, 0, 0, TimeSpan.FromHours(3));
+        long stamp = localNow.AddDays(-1).ToUnixTimeSeconds();
+        string expected = "Последняя проверка: вчера "
+            + localNow.AddDays(-1).ToString("HH:mm");
+        Assert.Equal(expected, UpdateCheckPolicy.FormatLastCheckedLine(stamp, localNow));
+    }
+
+    [Fact]
+    public void LastCheckedLine_FutureStamp_ClampsToNow()
+    {
+        // Clock skew (stamp ahead of now): RelativeTime's documented clamp.
+        long future = Now.AddHours(5).ToUnixTimeSeconds();
+        Assert.Equal("Последняя проверка: сейчас",
+            UpdateCheckPolicy.FormatLastCheckedLine(future, Now));
+    }
 }

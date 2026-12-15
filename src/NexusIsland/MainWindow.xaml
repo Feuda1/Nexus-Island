@@ -589,6 +589,7 @@
                                             Style="{StaticResource IconButton}" Width="92" Height="28" Margin="8,0,0,0" />
                                 </StackPanel>
                                 <TextBlock x:Name="UpdStatus" Style="{StaticResource Text.Caption}" Margin="0,6,0,0" TextWrapping="Wrap" Text="" />
+                                <TextBlock x:Name="UpdLastCheck" Style="{StaticResource Text.Secondary}" Margin="0,2,0,0" Text="" />
 
                                 <CheckBox x:Name="AutoCheckUpdatesCheckBox" Content="Проверять обновления при запуске (раз в 3 дня)"
                                           Foreground="{DynamicResource TextPrimaryBrush}" Click="AutoCheckUpdatesCheckBox_Click"

@@ -528,6 +528,12 @@ public partial class MainWindow : Window
             RefreshNotificationBadge();
         }
 
+        // UPD-3: the stamp may have changed (silent check) since last show.
+        if (page == "UpdatesCard")
+        {
+            RefreshUpdLastCheckLine();
+        }
+
         foreach (string name in PageNames)
         {
             if (FindName(name) is FrameworkElement element)
@@ -3259,8 +3265,18 @@ public partial class MainWindow : Window
         _ => "стабильная",
     };
 
+    // UPD-3: single writer of the last-check line (page show, silent-check
+    // finally, manual-check finally — RefreshUpdUi delegates here WITHOUT
+    // being called from the manual path, which would clobber UpdStatus).
+    private void RefreshUpdLastCheckLine()
+    {
+        UpdLastCheck.Text = UpdateCheckPolicy.FormatLastCheckedLine(
+            _settings.LastUpdateCheckUnixSeconds, DateTimeOffset.Now);
+    }
+
     private void RefreshUpdUi()
     {
+        RefreshUpdLastCheckLine();
         UpdRollbackButton.Visibility = _updateService.HasBackup ? Visibility.Visible : Visibility.Collapsed;
         if (_updateService.HasStagedUpdate)
         {
@@ -3352,6 +3368,7 @@ public partial class MainWindow : Window
         {
             _autoUpdateCheckRunning = false;
             RecordUpdateCheckAttempt();
+            RefreshUpdLastCheckLine();
         }
     }
 
@@ -3392,6 +3409,8 @@ public partial class MainWindow : Window
         {
             UpdCheckButton.IsEnabled = true;
             RecordUpdateCheckAttempt();
+            // UPD-3: the stamp just changed — show it immediately.
+            RefreshUpdLastCheckLine();
         }
     }
 
