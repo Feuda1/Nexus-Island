@@ -210,4 +210,5 @@
     <StreamGeometry x:Key="Icon.Music">M6,11.5 V3.5 L12.5,2.2 V10.3 M6,11.5 A2.2,1.8 0 1 0 6,11.5 M12.5,10.3 A2.2,1.8 0 1 0 12.5,10.3</StreamGeometry>
     <StreamGeometry x:Key="Icon.ChevronLeft">M10,3 L5,8 L10,13</StreamGeometry>
     <StreamGeometry x:Key="Icon.ChevronRight">M6,3 L11,8 L6,13</StreamGeometry>
+    <StreamGeometry x:Key="Icon.Copy">M6,1.5 H14 V9.5 M2,6.5 H10 V14.5 H2 Z</StreamGeometry>
 </ResourceDictionary>

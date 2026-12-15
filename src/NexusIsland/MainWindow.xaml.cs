@@ -967,10 +967,17 @@ public partial class MainWindow : Window
             }
 
             string hash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(png));
-            if (_ownImageHash is not null && hash == _ownImageHash)
+            if (_ownImageHash is not null)
             {
-                _ownImageHash = null; // consumed by this poll only
-                return;
+                bool isOurs = hash == _ownImageHash;
+                _ownImageHash = null; // consumed by this poll either way (CLIP-7 review)
+                if (isOurs)
+                {
+                    return;
+                }
+                // Not ours: fall through — a stale token must never eat a
+                // later manual copy of identical pixels (the text poll
+                // clears its token on mismatch the same way).
             }
 
             if (hash == _lastImageHash) return;
@@ -2372,19 +2379,49 @@ public partial class MainWindow : Window
                 Data = (Geometry)FindResource("Icon.Pin"),
             },
         };
-        pinButton.Click += (_, _) =>
+        pinButton.Click += (_, e) =>
         {
+            e.Handled = true; // pinning must not copy+collapse via the outer row (CLIP-7)
             _clipboardModule.History.TogglePin(entry.Id);
             _clipboardModule.Save();
             RefreshClipboardUi();
         };
 
+        // CLIP-7: re-copy without leaving the page (the row click itself
+        // copies AND collapses to Idle). Handled=true is mandatory or the
+        // click bubbles into the outer row button (LAU-2 review lesson).
+        var copyAgainButton = new Button
+        {
+            Style = (Style)FindResource("IconButton"),
+            Width = 24,
+            Height = 24,
+            Margin = new Thickness(0, 0, 4, 0),
+            ToolTip = "Копировать ещё раз",
+            Content = new WpfPath
+            {
+                Width = 11,
+                Height = 11,
+                Stretch = Stretch.Uniform,
+                Stroke = (Brush)FindResource("TextTertiaryBrush"),
+                StrokeThickness = 1.6,
+                Data = (Geometry)FindResource("Icon.Copy"),
+            },
+        };
+        copyAgainButton.Click += (_, e) =>
+        {
+            e.Handled = true;
+            _ = TryCopyEntryToClipboard(entry);
+        };
+
         var panel = new Grid();
         panel.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         panel.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        panel.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         Grid.SetColumn(text, 0);
-        Grid.SetColumn(pinButton, 1);
+        Grid.SetColumn(copyAgainButton, 1);
+        Grid.SetColumn(pinButton, 2);
         panel.Children.Add(text);
+        panel.Children.Add(copyAgainButton);
         panel.Children.Add(pinButton);
 
         var button = new Button
@@ -2399,33 +2436,47 @@ public partial class MainWindow : Window
         };
         button.Click += (_, _) =>
         {
-            try
+            if (TryCopyEntryToClipboard(entry))
             {
-                if (entry.Kind == ClipboardEntryKind.Image && entry.ImagePng is { Length: > 0 } png)
-                {
-                    _ownImageHash = entry.ContentHash
-                        ?? Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(png));
-                    using var ms = new MemoryStream(png);
-                    var decoder = new PngBitmapDecoder(ms, BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad);
-                    Clipboard.SetImage(decoder.Frames[0]);
-                    _lastClipboardSequence = ClipboardSequence.Get(); // our own write: don't recapture
-                }
-                else
-                {
-                    _ownText = entry.Text;
-                    Clipboard.SetText(entry.Text);
-                }
-
                 SetState(IslandState.Idle);
-            }
-            catch (Exception ex)
-            {
-                _ownText = null;
-                _ownImageHash = null; // never wedge suppression on a failed restore
-                FileLogger.Write($"clipboard restore failed: {ex.Message}");
             }
         };
         return button;
+    }
+
+    /// <summary>Writes the entry back to the OS clipboard with own-write
+    /// suppression armed (CLIP-7: shared by the row click, which then
+    /// collapses, and the copy-again button, which stays). False on
+    /// failure — suppression is always disarmed so a failed write can
+    /// never wedge recapture.</summary>
+    private bool TryCopyEntryToClipboard(ClipboardEntry entry)
+    {
+        try
+        {
+            if (entry.Kind == ClipboardEntryKind.Image && entry.ImagePng is { Length: > 0 } png)
+            {
+                _ownImageHash = entry.ContentHash
+                    ?? Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(png));
+                using var ms = new MemoryStream(png);
+                var decoder = new PngBitmapDecoder(ms, BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad);
+                Clipboard.SetImage(decoder.Frames[0]);
+                _lastClipboardSequence = ClipboardSequence.Get(); // our own write: don't recapture
+            }
+            else
+            {
+                _ownText = entry.Text;
+                Clipboard.SetText(entry.Text);
+            }
+
+            return true;
+        }
+        catch (Exception ex)
+        {
+            _ownText = null;
+            _ownImageHash = null;
+            FileLogger.Write($"clipboard restore failed: {ex.Message}");
+            return false;
+        }
     }
 
     private void ClearClipboard_Click(object sender, RoutedEventArgs e)
