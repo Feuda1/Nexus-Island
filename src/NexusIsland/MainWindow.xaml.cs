@@ -10,6 +10,7 @@ using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
+using Microsoft.Win32;
 using Nexus.Core;
 using NexusIsland.Modules;
 using NexusIsland.Platform;
@@ -2896,6 +2897,116 @@ public partial class MainWindow : Window
         TrayMenuStateChanged?.Invoke(_settings.DoNotDisturb, _settings.FocusMode);
     }
 
+    // SET-4: export current settings to a user-picked JSON file. The file
+    // contains no secrets by construction (the AI key lives in DPAPI).
+    private void SettingsExport_Click(object sender, RoutedEventArgs e)
+    {
+        if (_loadingSettings) return;
+
+        var dialog = new SaveFileDialog
+        {
+            Title = "Экспорт настроек Nexus Island",
+            Filter = "JSON-файлы (*.json)|*.json|Все файлы (*.*)|*.*",
+            FileName = "nexus-settings.json",
+        };
+        if (dialog.ShowDialog(this) != true)
+        {
+            return;
+        }
+
+        try
+        {
+            File.WriteAllText(dialog.FileName, _settingsStore.ExportJson(_settings));
+            SettingsTransferStatus.Text = "Настройки экспортированы.";
+        }
+        catch (Exception ex)
+        {
+            FileLogger.Write($"settings export failed: {ex.Message}");
+            SettingsTransferStatus.Text = "Не удалось экспортировать (см. лог).";
+        }
+    }
+
+    // SET-4: import settings from a user-picked file. Parse + Sanitize in
+    // the store; on success persist, reload ALL controls, then re-apply
+    // the side effects LoadSettingsIntoUi deliberately skips (its slider
+    // handlers are _loadingSettings-gated): theme, opacity, scale, tabs.
+    private void SettingsImport_Click(object sender, RoutedEventArgs e)
+    {
+        if (_loadingSettings) return;
+
+        var dialog = new OpenFileDialog
+        {
+            Title = "Импорт настроек Nexus Island",
+            Filter = "JSON-файлы (*.json)|*.json|Все файлы (*.*)|*.*",
+        };
+        if (dialog.ShowDialog(this) != true)
+        {
+            return;
+        }
+
+        // Size cap (review): a legit export is ~1 KB; refuse anything huge
+        // before allocating it as a string on the UI thread.
+        if (new FileInfo(dialog.FileName).Length > 1_000_000)
+        {
+            SettingsTransferStatus.Text = "Файл слишком большой для настроек — импорт отменён.";
+            return;
+        }
+
+        IslandSettings? imported;
+        try
+        {
+            imported = _settingsStore.ImportJson(File.ReadAllText(dialog.FileName));
+        }
+        catch (Exception ex)
+        {
+            FileLogger.Write($"settings import read failed: {ex.Message}");
+            SettingsTransferStatus.Text = "Не удалось прочитать файл (см. лог).";
+            return;
+        }
+
+        if (imported is null)
+        {
+            SettingsTransferStatus.Text = "Файл не является настройками Nexus Island — текущие сохранены.";
+            return;
+        }
+
+        _settings = imported;
+        SaveSettings();
+        LoadSettingsIntoUi();
+        ApplyTheme();
+        Shell.Opacity = _settings.Opacity;
+        ApplyScale();
+        ApplyPageTabVisibility();
+        // Critical review catch: LoadSettingsIntoUi only sets the AutoStart
+        // checkbox (its handler is _loadingSettings-gated) — the HKCU Run
+        // key was never synced on import, so the UI could claim autostart
+        // that the registry did not have (or vice versa).
+        try { AutoStartManager.SetEnabled(_settings.AutoStart); }
+        catch (Exception ex) { FileLogger.Write($"autostart sync after import failed: {ex.Message}"); }
+
+        // AI preset/history live outside LoadSettingsIntoUi (review): chips,
+        // the history checkbox and the live conversation's system prompt.
+        AiHistoryCheckBox.IsChecked = _settings.AiHistoryEnabled;
+        RefreshAiPresetChips();
+        _conversation?.SetPreset(AiPresets.ById(_settings.AiPresetId));
+
+        // Isolated modules: refresh the list UI honestly. Hosts themselves
+        // reconcile on next start (status text says so — no overclaim).
+        RefreshIsolatedModulesUi();
+        SettingsTransferStatus.Text = "Настройки импортированы и применены (изолированные модули — со следующего запуска).";
+    }
+
+    // Shared by the scale slider and the SET-4 import path (review: the
+    // import sequence previously duplicated this block verbatim — drift risk).
+    private void ApplyScale()
+    {
+        var size = Sizes[_state == IslandState.Hidden ? IslandState.Idle : _state];
+        Width = size.Width * _settings.Scale;
+        Height = size.Height * _settings.Scale;
+        Shell.CornerRadius = new CornerRadius(size.Radius * _settings.Scale);
+        Reposition(animate: false, useCurrentSize: true);
+    }
+
     private void ApplyTheme()
     {
         bool dark = _settings.Theme switch
@@ -3088,11 +3199,7 @@ public partial class MainWindow : Window
         _settings.Scale = e.NewValue / 100.0;
         ScaleLabel.Text = $"{_settings.Scale:0.00}×";
         _settings = _settings.Sanitized();
-        var size = Sizes[_state == IslandState.Hidden ? IslandState.Idle : _state];
-        Width = size.Width * _settings.Scale;
-        Height = size.Height * _settings.Scale;
-        Shell.CornerRadius = new CornerRadius(size.Radius * _settings.Scale);
-        Reposition(animate: false, useCurrentSize: true);
+        ApplyScale();
         SaveSettings();
     }
 

@@ -479,6 +479,14 @@
                             <StackPanel>
                                 <TextBlock Text="Настройки" Style="{StaticResource Text.Caption}" FontWeight="SemiBold" Margin="0,0,0,10" />
 
+                                <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
+                                    <Button x:Name="SettingsExportButton" Content="Экспорт настроек" Click="SettingsExport_Click"
+                                            Style="{StaticResource IconButton}" Width="120" Height="26" FontSize="11" />
+                                    <Button x:Name="SettingsImportButton" Content="Импорт настроек" Click="SettingsImport_Click"
+                                            Style="{StaticResource IconButton}" Width="120" Height="26" FontSize="11" Margin="6,0,0,0" />
+                                </StackPanel>
+                                <TextBlock x:Name="SettingsTransferStatus" Style="{StaticResource Text.Secondary}" Margin="0,0,0,10" TextWrapping="Wrap" Text="" />
+
                                 <TextBlock Text="Тема" Style="{StaticResource Text.Secondary}" Margin="0,0,0,4" />
                                 <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
                                     <Button x:Name="ThemeAutoButton" Content="Авто" Click="ThemeButton_Click" Tag="Auto"

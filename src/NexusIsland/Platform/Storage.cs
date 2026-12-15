@@ -58,6 +58,32 @@ internal sealed class SettingsStore
             FileLogger.Write($"settings save failed: {ex.Message}");
         }
     }
+
+    /// <summary>SET-4: serializes the (sanitized) settings for export to a
+    /// user-picked file. Same options/shape as the live settings.json —
+    /// and, like it, free of secrets by construction (API key lives in the
+    /// DPAPI store, never in IslandSettings).</summary>
+    public string ExportJson(IslandSettings settings) =>
+        JsonSerializer.Serialize(settings.Sanitized(), Options);
+
+    /// <summary>SET-4: parses an imported settings file through the SAME
+    /// Sanitized() clamps as the startup load path — an untrusted file can
+    /// never smuggle out-of-range values into the app. Returns the sanitized
+    /// settings, or null when the text is not a settings object at all
+    /// (caller keeps the current settings untouched in that case).</summary>
+    public IslandSettings? ImportJson(string json)
+    {
+        try
+        {
+            var settings = JsonSerializer.Deserialize<IslandSettings>(json);
+            return settings?.Sanitized();
+        }
+        catch (Exception ex)
+        {
+            FileLogger.Write($"settings import parse failed: {ex.Message}");
+            return null;
+        }
+    }
 }
 
 /// <summary>Legacy clipboard JSON persistence. Only used for one-time migration into SQLite (DB-1).</summary>
