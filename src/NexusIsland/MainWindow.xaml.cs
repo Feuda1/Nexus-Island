@@ -2198,9 +2198,10 @@ public partial class MainWindow : Window
             : "Ничего не найдено по запросу.";
 
         int rendered = Math.Min(entries.Count, _clipboardShown);
+        DateTimeOffset now = DateTimeOffset.Now; // CLIP-6: one clock per render, like PER-2
         foreach (var entry in entries.Take(rendered))
         {
-            ClipboardList.Children.Add(BuildClipboardRow(entry));
+            ClipboardList.Children.Add(BuildClipboardRow(entry, now));
         }
 
         ClipboardMoreButton.Visibility = entries.Count > rendered ? Visibility.Visible : Visibility.Collapsed;
@@ -2210,7 +2211,7 @@ public partial class MainWindow : Window
         }
     }
 
-    private UIElement BuildClipboardRow(ClipboardEntry entry)
+    private UIElement BuildClipboardRow(ClipboardEntry entry, DateTimeOffset now)
     {
         UIElement content;
         if (entry.Kind == ClipboardEntryKind.Image && entry.ImagePng is { Length: > 0 } png)
@@ -2242,7 +2243,9 @@ public partial class MainWindow : Window
 
             var caption = new TextBlock
             {
-                Text = $"Изображение · {ByteFormatter.Format((ulong)png.Length)} · {entry.CapturedAt:HH:mm}",
+                // CLIP-6 (review): same relative-age semantics as text rows —
+                // bare HH:mm couldn't tell yesterday's image from today's.
+                Text = $"Изображение · {ByteFormatter.Format((ulong)png.Length)} · {RelativeTime.Format(entry.CapturedAt, now)}",
                 Style = (Style)FindResource("Text.Secondary"),
                 VerticalAlignment = VerticalAlignment.Center,
                 TextTrimming = TextTrimming.CharacterEllipsis,
@@ -2255,16 +2258,35 @@ public partial class MainWindow : Window
         }
         else
         {
+            // CLIP-6: text rows carry the capture age like image rows carry
+            // size+time (image size itself shipped with CLIP-2). The age is
+            // a SEPARATE, non-trimming element next to the preview — as a
+            // suffix on the same TextBlock it would be eaten by the
+            // ellipsis whenever the preview itself is long.
             string preview = entry.Text.Replace("\r", " ").Replace("\n", " ");
-            if (preview.Length > 90) preview = preview[..90] + "…";
-            content = new TextBlock
+            if (preview.Length > 64) preview = preview[..64] + "…";
+            var textGrid = new Grid();
+            textGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            textGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            var previewBlock = new TextBlock
             {
                 Text = preview,
                 Style = (Style)FindResource("Text.Secondary"),
                 VerticalAlignment = VerticalAlignment.Center,
                 TextTrimming = TextTrimming.CharacterEllipsis,
-                MaxWidth = 290,
             };
+            var ageBlock = new TextBlock
+            {
+                Text = RelativeTime.Format(entry.CapturedAt, now),
+                Style = (Style)FindResource("Text.Secondary"),
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(8, 0, 0, 0),
+            };
+            Grid.SetColumn(previewBlock, 0);
+            Grid.SetColumn(ageBlock, 1);
+            textGrid.Children.Add(previewBlock);
+            textGrid.Children.Add(ageBlock);
+            content = textGrid;
         }
 
         var text = content;
