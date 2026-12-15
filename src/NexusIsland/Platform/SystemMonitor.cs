@@ -39,6 +39,22 @@ internal sealed class SystemMonitor : IDisposable
     [DllImport("kernel32.dll")]
     private static extern ulong GetTickCount64();
 
+    // SYS-4: battery estimate. Layout mirrors winbase.h SYSTEM_POWER_STATUS.
+    [StructLayout(LayoutKind.Sequential)]
+    private struct SYSTEM_POWER_STATUS
+    {
+        public byte ACLineStatus;
+        public byte BatteryFlag;
+        public byte BatteryLifePercent;
+        public byte Reserved1;
+        public uint BatteryLifeTime;
+        public uint BatteryFullLifeTime;
+    }
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetSystemPowerStatus(out SYSTEM_POWER_STATUS lpSystemPowerStatus);
+
     private ulong _prevIdle, _prevKernel, _prevUser;
     private bool _hasPrevCpu;
     private ulong _prevDown, _prevUp;
@@ -73,7 +89,8 @@ internal sealed class SystemMonitor : IDisposable
             NetworkDownMbpsLabel: down,
             NetworkUpMbpsLabel: up,
             Timestamp: DateTimeOffset.Now,
-            Uptime: TimeSpan.FromMilliseconds(GetTickCount64()));
+            Uptime: TimeSpan.FromMilliseconds(GetTickCount64()),
+            BatteryRemaining: SampleBatteryRemaining());
     }
 
     private double SampleCpu()
@@ -148,6 +165,36 @@ internal sealed class SystemMonitor : IDisposable
             ? (status.BatteryChargeStatus.HasFlag(System.Windows.Forms.BatteryChargeStatus.Charging) ? "Charging" : "On AC")
             : "On battery";
         return (pct, state);
+    }
+
+    /// <summary>SYS-4: estimated seconds of battery runtime left, or null when
+    /// the OS has no estimate (BatteryLifeTime = -1 while on AC / unknown).
+    /// Only meaningful while discharging; the formatter hides nulls.</summary>
+    private static TimeSpan? SampleBatteryRemaining()
+    {
+        try
+        {
+            if (!GetSystemPowerStatus(out SYSTEM_POWER_STATUS power))
+            {
+                return null;
+            }
+
+            // Defense in depth (review): the estimate is a DISCHARGE
+            // runtime — on AC (ACLineStatus != 0) some OEM drivers report
+            // charge/full-life numbers instead of the documented -1, which
+            // would fabricate a misleading suffix. Gate on the AC line and
+            // map the (uint)-1 "no estimate" sentinel before conversion.
+            if (power.ACLineStatus != 0 || power.BatteryLifeTime == uint.MaxValue)
+            {
+                return null;
+            }
+
+            return TimeSpan.FromSeconds(power.BatteryLifeTime);
+        }
+        catch
+        {
+            return null;
+        }
     }
 
     private string? _networkInstance;

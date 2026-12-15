@@ -72,7 +72,38 @@ public sealed record SystemSnapshot(
     DateTimeOffset Timestamp,
     // SYS-3: how long the machine has been up (monotonic source in the
     // shell). Optional so existing constructions stay valid; null = unknown.
-    TimeSpan? Uptime = null);
+    TimeSpan? Uptime = null,
+    // SYS-4: estimated battery runtime left while discharging; null when
+    // unknown (on AC, no battery, or the OS reports no estimate).
+    TimeSpan? BatteryRemaining = null);
+
+/// <summary>Battery-remaining suffix for the System card (SYS-4): "~2 ч 10 мин"
+/// from a positive estimate; "" for unknown/non-positive values so the line
+/// shows the percent alone instead of a fabricated number. Pure.</summary>
+public static class BatteryFormatter
+{
+    public static string FormatRemaining(TimeSpan? remaining)
+    {
+        // Review hardening: a non-sentinel garbage estimate (broken ACPI
+        // driver returning e.g. 0xFFFFFFFE seconds ≈ 136 years) must read
+        // as "unknown", never as a fabricated millennia-long runtime.
+        // 48h is a generous ceiling for any real battery estimate.
+        if (remaining is not { } span || span <= TimeSpan.Zero || span > TimeSpan.FromHours(48))
+        {
+            return string.Empty;
+        }
+
+        long totalMinutes = (long)span.TotalMinutes;
+        if (totalMinutes < 1)
+        {
+            return string.Empty;
+        }
+
+        return totalMinutes < 60
+            ? $"~{totalMinutes} мин"
+            : $"~{totalMinutes / 60} ч {totalMinutes % 60} мин";
+    }
+}
 
 /// <summary>One row of the "top processes" list (filled when available).</summary>
 public sealed record ProcessInfo(string Name, double CpuPercent, ulong WorkingSetBytes);

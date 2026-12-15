@@ -1108,8 +1108,10 @@ public partial class MainWindow : Window
             ? $"↓ {snapshot.NetworkDownMbpsLabel:0.0} · ↑ {snapshot.NetworkUpMbpsLabel:0.0} Mbps"
             : "—";
 
+        // SYS-4: append the runtime estimate only when the OS provided one.
+        string remainingText = BatteryFormatter.FormatRemaining(snapshot.BatteryRemaining);
         SysBattery.Text = snapshot.BatteryPercent is int bp
-            ? $"Батарея: {bp}% ({snapshot.BatteryState})"
+            ? $"Батарея: {bp}% ({snapshot.BatteryState})" + (remainingText.Length > 0 ? $" · {remainingText}" : string.Empty)
             : string.Empty;
 
         SysDrive.Text = snapshot.PrimaryDriveUsedPercent is double dp && snapshot.PrimaryDriveName is not null
