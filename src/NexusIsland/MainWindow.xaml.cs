@@ -1435,9 +1435,13 @@ public partial class MainWindow : Window
                         ? $" · изменений: {snapshot.DirtyCount}"
                         : snapshot.DirtyCount == 0 ? " · чисто" : string.Empty)
                     + syncSuffix;
+                // DEV-6: Russian relative age from the %ct timestamp when
+                // available; git's own %cr text remains the fallback.
+                DateTimeOffset devNow = DateTimeOffset.Now;
                 DevCommits.Text = snapshot.Commits.Count == 0
                     ? "Коммиты: —"
-                    : string.Join("\n", snapshot.Commits.Take(4).Select(c => $"{c.Hash} {CommitSubjectFormatter.Format(c.Subject)} ({c.RelativeDate})"));
+                    : string.Join("\n", snapshot.Commits.Take(4).Select(c =>
+                        $"{c.Hash} {CommitSubjectFormatter.Format(c.Subject)} ({(c.CommittedAt is { } at ? RelativeTime.Format(at, devNow) : c.RelativeDate)})"));
             });
         }
         catch (Exception ex)

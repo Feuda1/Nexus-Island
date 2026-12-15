@@ -78,6 +78,52 @@ public class DevProjectParserTests
     }
 
     [Fact]
+    public void ParseGitLog_TimestampFormat_ParsesCommittedAt()
+    {
+        // DEV-6: %h\t%s\t%ct\t%cr — unix stamp in field 3, %cr fallback in field 4.
+        long stamp = new DateTimeOffset(2026, 12, 15, 9, 0, 0, TimeSpan.FromHours(3)).ToUnixTimeSeconds();
+        string log = $"abc1234\tfeat: timed\t{stamp}\t2 hours ago\n";
+        var commits = DevProjectParser.ParseGitLog(log);
+
+        var commit = Assert.Single(commits);
+        Assert.Equal("abc1234", commit.Hash);
+        Assert.Equal("feat: timed", commit.Subject);
+        Assert.Equal("2 hours ago", commit.RelativeDate);
+        Assert.NotNull(commit.CommittedAt);
+        Assert.Equal(stamp, commit.CommittedAt!.Value.ToUnixTimeSeconds());
+        // Local frame (UPD-3 lesson): RelativeTime compares .Date per-operand,
+        // and callers pass DateTimeOffset.Now — the stamp must be local too.
+        // Expected offset is taken AT THE STAMP INSTANT (DST-safe), not "now".
+        var expectedOffset = TimeZoneInfo.ConvertTime(
+            DateTimeOffset.FromUnixTimeSeconds(stamp), TimeZoneInfo.Local).Offset;
+        Assert.Equal(expectedOffset, commit.CommittedAt!.Value.Offset);
+    }
+
+    [Theory]
+    [InlineData("not-a-number")]
+    [InlineData("-5")]
+    [InlineData("99999999999999999999")]
+    [InlineData("")]
+    public void ParseGitLog_BadStamp_FallsBackToRelativeDate(string third)
+    {
+        string log = $"abc1234\tsubject\t{third}\n";
+        var commit = Assert.Single(DevProjectParser.ParseGitLog(log));
+        Assert.Null(commit.CommittedAt);
+        Assert.Equal(third, commit.RelativeDate);
+    }
+
+    [Fact]
+    public void ParseGitLog_FourFieldBadStamp_KeepsRealFallback()
+    {
+        // Review catch: a garbage %ct in a 4-field line must NOT displace
+        // the real %cr fallback sitting in field[3].
+        string log = "abc1234\tsubject\tnot-a-number\t2 hours ago\n";
+        var commit = Assert.Single(DevProjectParser.ParseGitLog(log));
+        Assert.Null(commit.CommittedAt);
+        Assert.Equal("2 hours ago", commit.RelativeDate);
+    }
+
+    [Fact]
     public void ParseGitLog_RespectsMax()
     {
         string log = string.Join("\n", Enumerable.Range(0, 20).Select(i => $"h{i}\tsubject {i}\t{i} days ago"));

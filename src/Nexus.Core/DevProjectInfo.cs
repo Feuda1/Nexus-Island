@@ -17,8 +17,10 @@ public sealed record DevBacklogInfo(
 
 public sealed record DevBacklogItem(string Id, string Title, string Status);
 
-/// <summary>One git commit line.</summary>
-public sealed record DevCommit(string Hash, string Subject, string RelativeDate);
+/// <summary>One git commit line. DEV-6: <see cref="CommittedAt"/> carries the
+/// committer timestamp (%ct) so the card can render a Russian relative age;
+/// <see cref="RelativeDate"/> keeps git's own %cr text as the fallback.</summary>
+public sealed record DevCommit(string Hash, string Subject, string RelativeDate, DateTimeOffset? CommittedAt = null);
 
 /// <summary>
 /// One-line commit subject for the dev card (DEV-5): git subjects are
@@ -225,7 +227,13 @@ public static class DevProjectParser
         }
     }
 
-    /// <summary>Parses `git log --format=%h%x09%s%x09%cr` lines (tab-separated).</summary>
+    /// <summary>
+    /// Parses `git log --format=%h%x09%s%x09%ct%x09%cr` lines (tab-separated).
+    /// DEV-6: part[2] is the committer unix timestamp (%ct) when it parses
+    /// as a non-negative integer within DateTimeOffset range; anything else
+    /// (legacy %cr text, garbage, negative) leaves CommittedAt null and the
+    /// third field is kept as the RelativeDate fallback verbatim.
+    /// </summary>
     public static IReadOnlyList<DevCommit> ParseGitLog(string? output, int max = 8)
     {
         var result = new List<DevCommit>();
@@ -240,11 +248,41 @@ public static class DevProjectParser
             if (string.IsNullOrWhiteSpace(line)) continue;
             var parts = line.Split('\t');
             if (parts.Length < 3) continue;
-            result.Add(new DevCommit(parts[0].Trim(), parts[1].Trim(), parts[2].Trim()));
+            string hash = parts[0].Trim();
+            string subject = parts[1].Trim();
+            string third = parts[2].Trim();
+            DateTimeOffset? committedAt = TryParseUnixStamp(third);
+            // The %cr fallback lives in part[3] on new-format lines — prefer
+            // it whenever 4+ fields exist, even if the stamp is garbage
+            // (a bad %ct must not replace the real fallback with itself).
+            // Legacy 3-field lines keep part[2] as the fallback text.
+            string relativeDate = parts.Length > 3
+                ? parts[3].Trim()
+                : committedAt is not null ? string.Empty : third;
+            result.Add(new DevCommit(hash, subject, relativeDate, committedAt));
             if (result.Count >= max) break;
         }
 
         return result;
+    }
+
+    private static DateTimeOffset? TryParseUnixStamp(string text)
+    {
+        if (!long.TryParse(text, System.Globalization.NumberStyles.None,
+                System.Globalization.CultureInfo.InvariantCulture, out long seconds)
+            || seconds < 0)
+        {
+            return null;
+        }
+
+        try
+        {
+            return DateTimeOffset.FromUnixTimeSeconds(seconds).ToLocalTime();
+        }
+        catch (ArgumentOutOfRangeException)
+        {
+            return null;
+        }
     }
 
     private static string? FirstBulletAfter(string markdown, string heading)

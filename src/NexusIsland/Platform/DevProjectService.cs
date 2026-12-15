@@ -100,7 +100,7 @@ internal sealed class DevProjectService
 
     private static IReadOnlyList<DevCommit> ReadGitLog(string root)
     {
-        string? output = RunGitReadOnly(root, "log", "--format=%h%x09%s%x09%cr", "-n", "8");
+        string? output = RunGitReadOnly(root, "log", "--format=%h%x09%s%x09%ct%x09%cr", "-n", "8");
         return output is null
             ? Array.Empty<DevCommit>()
             : DevProjectParser.ParseGitLog(output);
