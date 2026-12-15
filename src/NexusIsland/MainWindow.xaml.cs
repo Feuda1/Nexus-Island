@@ -992,6 +992,11 @@ public partial class MainWindow : Window
             ? $"Диск {snapshot.PrimaryDriveName}: занято {dp:0}%"
             : string.Empty;
 
+        // SYS-3: machine uptime; empty line when the value is unknown.
+        SysUptime.Text = snapshot.Uptime is { } uptime && DurationFormatter.Format(uptime) is { Length: > 0 } uptimeText
+            ? $"Работает: {uptimeText}"
+            : string.Empty;
+
         var top = _systemModule.Monitor.TopProcesses(3);
         SysTop.Text = top.Count > 0
             ? "Топ по памяти: " + string.Join(" · ", top.Select(p => $"{p.Name} {ByteFormatter.Format(p.WorkingSetBytes)}"))

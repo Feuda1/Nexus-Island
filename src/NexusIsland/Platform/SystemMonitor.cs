@@ -35,6 +35,10 @@ internal sealed class SystemMonitor : IDisposable
     [DllImport("kernel32.dll", CharSet = CharSet.Auto, SetLastError = true)]
     private static extern bool GlobalMemoryStatusEx([In, Out] MEMORYSTATUSEX lpBuffer);
 
+    // SYS-3: monotonic milliseconds since boot (wraps at ~584M years).
+    [DllImport("kernel32.dll")]
+    private static extern ulong GetTickCount64();
+
     private ulong _prevIdle, _prevKernel, _prevUser;
     private bool _hasPrevCpu;
     private ulong _prevDown, _prevUp;
@@ -68,7 +72,8 @@ internal sealed class SystemMonitor : IDisposable
             BatteryState: batteryState,
             NetworkDownMbpsLabel: down,
             NetworkUpMbpsLabel: up,
-            Timestamp: DateTimeOffset.Now);
+            Timestamp: DateTimeOffset.Now,
+            Uptime: TimeSpan.FromMilliseconds(GetTickCount64()));
     }
 
     private double SampleCpu()

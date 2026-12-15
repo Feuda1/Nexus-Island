@@ -69,7 +69,10 @@ public sealed record SystemSnapshot(
     string? BatteryState,
     double NetworkDownMbpsLabel,
     double NetworkUpMbpsLabel,
-    DateTimeOffset Timestamp);
+    DateTimeOffset Timestamp,
+    // SYS-3: how long the machine has been up (monotonic source in the
+    // shell). Optional so existing constructions stay valid; null = unknown.
+    TimeSpan? Uptime = null);
 
 /// <summary>One row of the "top processes" list (filled when available).</summary>
 public sealed record ProcessInfo(string Name, double CpuPercent, ulong WorkingSetBytes);
@@ -91,5 +94,47 @@ public static class ByteFormatter
         return unit == 0
             ? $"{bytes} B"
             : $"{value.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture)} {units[unit]}";
+    }
+}
+
+/// <summary>
+/// Compact Russian uptime text for the System card (SYS-3): days and hours
+/// ("3 д 4 ч"), hours/minutes under a day ("5 ч 12 мин"), minutes under an
+/// hour. Zero/negative spans yield "" so the caller can hide the line
+/// instead of showing a fabricated "0". Separate from
+/// ForegroundLabel.FormatDuration (GAM-2): different granularity and
+/// different empty semantics (uptime seconds are meaningful here).
+/// </summary>
+public static class DurationFormatter
+{
+    public static string Format(TimeSpan duration)
+    {
+        if (duration < TimeSpan.FromSeconds(1))
+        {
+            return string.Empty;
+        }
+
+        long totalMinutes = (long)duration.TotalMinutes;
+        if (totalMinutes < 1)
+        {
+            return $"{(long)duration.TotalSeconds} сек";
+        }
+
+        long days = totalMinutes / (60 * 24);
+        long hours = totalMinutes / 60 % 24;
+        long minutes = totalMinutes % 60;
+        if (days > 0)
+        {
+            return minutes > 0
+                ? $"{days} д {hours} ч {minutes} мин"
+                : $"{days} д {hours} ч";
+        }
+
+        if (hours > 0)
+        {
+            return minutes > 0 ? $"{hours} ч {minutes} мин" : $"{hours} ч";
+        }
+
+        return $"{minutes} мин";
     }
 }

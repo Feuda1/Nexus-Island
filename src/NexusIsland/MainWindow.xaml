@@ -234,6 +234,7 @@
                                         <TextBlock x:Name="SysNetwork" Style="{StaticResource Text.Metric}" FontSize="13" Text="—" />
                                         <TextBlock x:Name="SysBattery" Style="{StaticResource Text.Secondary}" Margin="0,6,0,0" Text="" />
                                         <TextBlock x:Name="SysDrive" Style="{StaticResource Text.Secondary}" Text="" />
+                                        <TextBlock x:Name="SysUptime" Style="{StaticResource Text.Secondary}" Text="" />
                                     </StackPanel>
                                 </Grid>
                                 <TextBlock x:Name="SysTop" Style="{StaticResource Text.Caption}" Margin="0,10,0,0"
