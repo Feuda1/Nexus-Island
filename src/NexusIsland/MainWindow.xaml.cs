@@ -1120,6 +1120,18 @@ public partial class MainWindow : Window
             ? $"Диск {snapshot.PrimaryDriveName}: занято {dp:0}%"
             : string.Empty;
 
+        // SYS-6: the OTHER fixed drives, fullest first — the primary drive
+        // already has its own line directly above, so exclude it here
+        // (on a single-drive machine this line stays empty).
+        IEnumerable<DriveUsage> otherDrives = snapshot.Drives ?? Array.Empty<DriveUsage>();
+        if (!string.IsNullOrEmpty(snapshot.PrimaryDriveName))
+        {
+            otherDrives = otherDrives.Where(d =>
+                d is not null && !string.Equals(d.Name, snapshot.PrimaryDriveName, StringComparison.OrdinalIgnoreCase));
+        }
+
+        SysDrives.Text = DriveListFormatter.FormatLines(otherDrives);
+
         // SYS-3: machine uptime; empty line when the value is unknown.
         SysUptime.Text = snapshot.Uptime is { } uptime && DurationFormatter.Format(uptime) is { Length: > 0 } uptimeText
             ? $"Работает: {uptimeText}"

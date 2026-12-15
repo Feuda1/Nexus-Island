@@ -91,3 +91,50 @@ public class BatteryFormatterTests
         Assert.Equal("", BatteryFormatter.FormatRemaining(TimeSpan.FromSeconds(30)));
     }
 }
+
+public class DriveListFormatterTests
+{
+    private static DriveUsage D(string name, double pct) => new(name, pct);
+
+    [Fact]
+    public void NullOrEmpty_ReturnsEmptyLines()
+    {
+        Assert.Equal("", DriveListFormatter.FormatLines(null));
+        Assert.Equal("", DriveListFormatter.FormatLines(Array.Empty<DriveUsage>()));
+        Assert.Equal(0, DriveListFormatter.OrderAndCap(null).Count);
+    }
+
+    [Fact]
+    public void OrdersFullestFirst_CapsAtTwo()
+    {
+        var ordered = DriveListFormatter.OrderAndCap(new[]
+        {
+            D("C", 44), D("D", 81), D("E", 12), D("F", 95), D("G", 60),
+        });
+        Assert.Equal(new[] { "F", "D" }, ordered.Select(d => d.Name).ToArray());
+    }
+
+    [Fact]
+    public void TiesBreakByName()
+    {
+        // Equal percents: name order decides; cap 2 keeps A, M.
+        var ordered = DriveListFormatter.OrderAndCap(new[] { D("Z", 50), D("A", 50), D("M", 50) });
+        Assert.Equal(new[] { "A", "M" }, ordered.Select(d => d.Name).ToArray());
+    }
+
+    [Fact]
+    public void BlankNamesAndNullElementsAreDropped()
+    {
+        var ordered = DriveListFormatter.OrderAndCap(new DriveUsage[] { D("", 99), null!, D(" ", 88), D("C", 10) });
+        Assert.Single(ordered);
+        Assert.Equal("C", ordered[0].Name);
+    }
+
+    [Fact]
+    public void FormatLines_RendersOneLinePerDrive()
+    {
+        Assert.Equal(
+            "Диск D: занято 81%\nДиск C: занято 44%",
+            DriveListFormatter.FormatLines(new[] { D("C", 44.4), D("D", 81.2) }));
+    }
+}

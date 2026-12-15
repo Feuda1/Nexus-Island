@@ -90,7 +90,8 @@ internal sealed class SystemMonitor : IDisposable
             NetworkUpMbpsLabel: up,
             Timestamp: DateTimeOffset.Now,
             Uptime: TimeSpan.FromMilliseconds(GetTickCount64()),
-            BatteryRemaining: SampleBatteryRemaining());
+            BatteryRemaining: SampleBatteryRemaining(),
+            Drives: SampleDrives());
     }
 
     private double SampleCpu()
@@ -148,6 +149,42 @@ internal sealed class SystemMonitor : IDisposable
         {
             return (null, null);
         }
+    }
+
+    /// <summary>SYS-6: every ready fixed drive with its used percent.
+    /// Per-drive failures (unready/network oddities) skip that drive;
+    /// the formatter orders and caps for display.</summary>
+    private static IReadOnlyList<DriveUsage> SampleDrives()
+    {
+        var result = new List<DriveUsage>();
+        DriveInfo[] drives;
+        try
+        {
+            drives = DriveInfo.GetDrives();
+        }
+        catch
+        {
+            return result;
+        }
+
+        foreach (DriveInfo drive in drives)
+        {
+            // Per-drive isolation (SYS-6 review): one stale/hung volume
+            // must not abort enumeration of the remaining drives.
+            try
+            {
+                if (!drive.IsReady || drive.DriveType != DriveType.Fixed || drive.TotalSize <= 0)
+                {
+                    continue;
+                }
+
+                double usedPct = 100.0 * (drive.TotalSize - drive.AvailableFreeSpace) / drive.TotalSize;
+                result.Add(new DriveUsage(drive.Name.TrimEnd('\\'), usedPct));
+            }
+            catch { /* skip this drive */ }
+        }
+
+        return result;
     }
 
     private (int? Pct, string? State) SampleBattery()

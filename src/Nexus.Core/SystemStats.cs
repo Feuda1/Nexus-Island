@@ -75,7 +75,45 @@ public sealed record SystemSnapshot(
     TimeSpan? Uptime = null,
     // SYS-4: estimated battery runtime left while discharging; null when
     // unknown (on AC, no battery, or the OS reports no estimate).
-    TimeSpan? BatteryRemaining = null);
+    TimeSpan? BatteryRemaining = null,
+    // SYS-6: all ready fixed drives (name + used %), fullest first.
+    // Empty when drive enumeration is unavailable.
+    IReadOnlyList<DriveUsage>? Drives = null);
+
+/// <summary>One ready fixed drive's usage (SYS-6).</summary>
+public sealed record DriveUsage(string Name, double UsedPercent);
+
+/// <summary>Drive-list shaping for the System card (SYS-6): fullest first,
+/// capped so a many-drive machine cannot flood the small card. Pure.</summary>
+public static class DriveListFormatter
+{
+    public const int MaxShown = 2;
+
+    public static IReadOnlyList<DriveUsage> OrderAndCap(IEnumerable<DriveUsage>? drives)
+    {
+        if (drives is null)
+        {
+            return Array.Empty<DriveUsage>();
+        }
+
+        return drives
+            .Where(d => d is not null && !string.IsNullOrWhiteSpace(d.Name))
+            .OrderByDescending(d => d.UsedPercent)
+            .ThenBy(d => d.Name, StringComparer.OrdinalIgnoreCase)
+            .Take(MaxShown)
+            .ToList();
+    }
+
+    /// <summary>One caption line per drive ("Диск D: занято 81%"), or "" when
+    /// the list is empty so the caller-renders nothing instead of a stub.</summary>
+    public static string FormatLines(IEnumerable<DriveUsage>? drives)
+    {
+        var ordered = OrderAndCap(drives);
+        return ordered.Count == 0
+            ? string.Empty
+            : string.Join("\n", ordered.Select(d => $"Диск {d.Name}: занято {d.UsedPercent:0}%"));
+    }
+}
 
 /// <summary>Battery-remaining suffix for the System card (SYS-4): "~2 ч 10 мин"
 /// from a positive estimate; "" for unknown/non-positive values so the line
