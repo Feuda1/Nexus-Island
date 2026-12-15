@@ -94,7 +94,7 @@ public partial class App : Application
         _trayIcon = new System.Windows.Forms.NotifyIcon
         {
             Icon = SystemIcons.Application,
-            Text = "Nexus Island",
+            Text = TrayTooltipText.Format(AppVersionInfo.Current),
             ContextMenuStrip = menu,
             Visible = true,
         };

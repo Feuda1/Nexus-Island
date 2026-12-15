@@ -16,6 +16,43 @@ public static class AppVersionInfo
 }
 
 /// <summary>
+/// Builds the tray tooltip text (SYS-13): product name + version. The classic
+/// NotifyIcon limit was 63 characters (.NET 6+ allows 127); clamped to 63
+/// conservatively — longer inputs are truncated with an ellipsis. Control
+/// characters are replaced with spaces and the version falls back to
+/// <see cref="AppVersionInfo.Current"/> when unusable.
+/// </summary>
+public static class TrayTooltipText
+{
+    public const int MaxLength = 63;
+
+    public static string Format(string? version)
+    {
+        string clean = string.IsNullOrWhiteSpace(version)
+            ? AppVersionInfo.Current
+            : new string(version.Select(c => char.IsControl(c) ? ' ' : c).ToArray()).Trim();
+        if (clean.Length == 0)
+        {
+            clean = AppVersionInfo.Current;
+        }
+
+        string text = $"Nexus Island v{clean}";
+        if (text.Length <= MaxLength)
+        {
+            return text;
+        }
+
+        int cut = MaxLength - 1;
+        if (char.IsHighSurrogate(text[cut - 1]))
+        {
+            cut--; // never split a surrogate pair at the truncation point
+        }
+
+        return text[..cut] + "…";
+    }
+}
+
+/// <summary>
 /// Compares dotted version strings such as "0.1.0" or "1.0.0-dev.2".
 /// Core parts compare by their leading numeric prefix (missing parts count as 0);
 /// on an equal core a release without a prerelease beats one with a prerelease.
