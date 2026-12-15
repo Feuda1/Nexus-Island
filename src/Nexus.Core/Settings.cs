@@ -32,6 +32,10 @@ public sealed class IslandSettings
     /// <summary>CPU % above which a (throttled) warning notification is raised. 0 = off.</summary>
     public double CpuWarningThreshold { get; set; } = 92;
 
+    /// <summary>GAM-3: minimum fullscreen session length (minutes) for the
+    /// session-summary notification on exit. 0 = off.</summary>
+    public int GamingSessionSummaryMinutes { get; set; } = 10;
+
     public List<string> PinnedAppIds { get; set; } = new();
 
     /// <summary>Ids of isolated modules (MOD-2) the user disabled in settings; not auto-started.</summary>
@@ -92,6 +96,7 @@ public sealed class IslandSettings
             HideOnFullscreen = HideOnFullscreen,
             ShowTrayIcon = ShowTrayIcon,
             CpuWarningThreshold = Math.Clamp(CpuWarningThreshold, 0, 100),
+            GamingSessionSummaryMinutes = Math.Clamp(GamingSessionSummaryMinutes, 0, 480),
             PinnedAppIds = PinnedAppIds?.Where(p => !string.IsNullOrWhiteSpace(p)).Distinct().ToList() ?? new(),
             DisabledIsolatedModules = DisabledIsolatedModules?.Where(p => !string.IsNullOrWhiteSpace(p)).Distinct().ToList() ?? new(),
             AiBaseUrl = SanitizedAiBaseUrl(),

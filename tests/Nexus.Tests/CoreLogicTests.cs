@@ -250,6 +250,17 @@ public class SettingsTests
         Assert.Equal(0, settings.MonitorIndex);
     }
 
+    [Theory]
+    [InlineData(-1, 0)]
+    [InlineData(0, 0)]
+    [InlineData(10, 10)]
+    [InlineData(9999, 480)]
+    public void Sanitized_ClampsGamingSessionSummaryMinutes(int input, int expected)
+    {
+        var clamped = new IslandSettings { GamingSessionSummaryMinutes = input }.Sanitized();
+        Assert.Equal(expected, clamped.GamingSessionSummaryMinutes);
+    }
+
     [Fact]
     public void Sanitized_ClampsPomodoroMinutes()
     {

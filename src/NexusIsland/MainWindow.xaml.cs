@@ -908,6 +908,25 @@ public partial class MainWindow : Window
         }
         else if (_gamingLabel.Length > 0 || wasFullscreen)
         {
+            // GAM-3: session summary on exit — a Low-priority persisted
+            // notification (lands in the center list, never pops up).
+            // Fires only at/above the configured minimum and only when a
+            // label was actually learned during the streak.
+            if (_gamingLabel.Length > 0 && _fullscreenSince is { } since
+                && _settings.GamingSessionSummaryMinutes > 0)
+            {
+                var span = DateTimeOffset.Now - since;
+                if (span.TotalMinutes >= _settings.GamingSessionSummaryMinutes)
+                {
+                    string duration = ForegroundLabel.FormatDuration(span);
+                    if (duration.Length > 0)
+                    {
+                        PushNotification("Игровая сессия завершена", $"{_gamingLabel} · {duration}",
+                            NotificationPriority.Low, persist: true);
+                    }
+                }
+            }
+
             _gamingLabel = string.Empty;
             _fullscreenSince = null;
             _lastGamingText = string.Empty;
@@ -2257,6 +2276,7 @@ public partial class MainWindow : Window
             AutoStartCheckBox.IsChecked = _settings.AutoStart;
             ClipboardCheckBox.IsChecked = _settings.ClipboardHistoryEnabled;
             FullscreenCheckBox.IsChecked = _settings.HideOnFullscreen;
+            GamingSummaryCheckBox.IsChecked = _settings.GamingSessionSummaryMinutes > 0;
             AutoRestartCheckBox.IsChecked = _settings.AutoRestartIsolatedModules;
             _isolatedHost.AutoRestartEnabled = _settings.AutoRestartIsolatedModules;
             CpuThresholdSlider.Value = _settings.CpuWarningThreshold;
@@ -2738,6 +2758,15 @@ public partial class MainWindow : Window
             Win32.ApplyIslandStyle(this);
             Reposition(animate: false);
         }
+    }
+
+    private void GamingSummaryCheckBox_Click(object sender, RoutedEventArgs e)
+    {
+        if (_loadingSettings) return;
+        // GAM-3: checked = 10-minute minimum (the built-in threshold);
+        // unchecked = summaries off (0). No slider — one honest preset.
+        _settings.GamingSessionSummaryMinutes = GamingSummaryCheckBox.IsChecked == true ? 10 : 0;
+        SaveSettings();
     }
 
     private void CpuThresholdSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)

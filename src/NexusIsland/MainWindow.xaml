@@ -518,6 +518,9 @@
                                 <CheckBox x:Name="FullscreenCheckBox" Content="Скрывать в полноэкранных играх" Margin="0,6,0,0"
                                           Foreground="{DynamicResource TextPrimaryBrush}" Click="FullscreenCheckBox_Click"
                                           VerticalAlignment="Center" />
+                                <CheckBox x:Name="GamingSummaryCheckBox" Content="Сводка по завершении игровой сессии (от 10 мин)"
+                                          Margin="0,6,0,0" Foreground="{DynamicResource TextPrimaryBrush}"
+                                          Click="GamingSummaryCheckBox_Click" VerticalAlignment="Center" />
                                 <CheckBox x:Name="DndScheduleCheckBox" Content="Не беспокоить по расписанию" Margin="0,6,0,0"
                                           Foreground="{DynamicResource TextPrimaryBrush}" Click="DndSchedule_Click"
                                           VerticalAlignment="Center" />
