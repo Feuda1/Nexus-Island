@@ -1544,7 +1544,9 @@ public partial class MainWindow : Window
         {
             MediaTitle.Text = "Ничего не воспроизводится";
             MediaArtist.Text = string.Empty;
-            MediaProgress.Value = 0;
+            _mediaSeekDragging = false;
+            MediaSeek.Value = 0;
+            MediaSeek.IsEnabled = false;
             MediaPosition.Text = "0:00";
             MediaDuration.Text = "-0:00";
             IdleMediaText.Text = string.Empty;
@@ -1567,11 +1569,23 @@ public partial class MainWindow : Window
         IdleMediaText.Text = string.IsNullOrWhiteSpace(media.Artist) ? media.Title : $"{media.Title} — {media.Artist}";
 
         // MED-4: project the SMTC anchor to now (frozen between SMTC events).
+        // MED-6: while the user drags the seek bar, the thumb and the clock
+        // belong to the drag — periodic refreshes must not fight them.
         TimeSpan position = MediaTimeFormatter.ProjectPosition(
             media.Position, media.Duration, media.PositionUpdatedAt, media.PlaybackRate, media.IsPlaying, DateTimeOffset.Now);
-        MediaProgress.Maximum = media.Duration.TotalSeconds > 0 ? 100 : 1;
-        MediaProgress.Value = MediaTimeFormatter.Percent(position, media.Duration);
-        MediaPosition.Text = MediaTimeFormatter.Format(position);
+        MediaSeek.IsEnabled = media.Duration.TotalSeconds > 0;
+        if (!_mediaSeekDragging)
+        {
+            MediaSeek.Value = MediaTimeFormatter.Percent(position, media.Duration);
+            MediaPosition.Text = MediaTimeFormatter.Format(position);
+        }
+        else if (MediaSeekTarget.TryCompute(
+            media.Duration, media.MinSeekTime, media.MaxSeekTime, MediaSeek.Value, out var dragTarget))
+        {
+            // Review MED-6: the clock follows the drag, not the live position.
+            MediaPosition.Text = MediaTimeFormatter.Format(dragTarget);
+        }
+
         MediaDuration.Text = MediaTimeFormatter.FormatRemaining(media.Duration, position);
         PlayPauseIcon.Data = (Geometry)FindResource(media.IsPlaying ? "Icon.Pause" : "Icon.Play");
         AutomationProperties.SetName(PlayPauseButton, media.IsPlaying ? "Пауза" : "Воспроизвести"); // A11Y-1
@@ -1620,6 +1634,87 @@ public partial class MainWindow : Window
     {
         await _mediaModule.Service.PreviousAsync();
         await RefreshMediaAsync();
+    }
+
+    // MED-6: seek bar. Thumb drags move only the thumb (ApplyMediaState skips
+    // value+clock while _mediaSeekDragging); the actual seek commits once —
+    // on drag release, track click, or Enter — through Core clamping. The
+    // dragging guard stays up across the async commit (review), so the 1s
+    // projection tick cannot snap the thumb back mid-seek; on failure the
+    // refresh re-applies the true state (thumb/clock revert honestly).
+    // async void matches the transport handlers above; exceptions surface
+    // via DispatcherUnhandledException (island survives, per CLAUDE.md).
+    private bool _mediaSeekDragging;
+
+    private void MediaSeek_DragStarted(object sender, System.Windows.Controls.Primitives.DragStartedEventArgs e) =>
+        _mediaSeekDragging = true;
+
+    private async void MediaSeek_DragCompleted(object sender, System.Windows.Controls.Primitives.DragCompletedEventArgs e) =>
+        await CommitMediaSeekAsync(MediaSeek.Value);
+
+    // Review MED-6: track clicks (IsMoveToPointEnabled) raise no Drag events.
+    // Preview tunnels before the track button applies move-to-point, so read
+    // Value only after the current input has been processed (deferral below).
+    private async void MediaSeek_PreviewMouseLeftButtonUp(object sender, MouseButtonEventArgs e)
+    {
+        if (_mediaSeekDragging || _lastMediaState is null)
+        {
+            return;
+        }
+
+        // Defer to after the track's own mouse handling updates Value.
+        await Dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.Input);
+        if (_mediaSeekDragging)
+        {
+            return; // turned into a real drag meanwhile
+        }
+
+        await CommitMediaSeekAsync(MediaSeek.Value);
+    }
+
+    private async void MediaSeek_PreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Enter && !_mediaSeekDragging && _lastMediaState is not null)
+        {
+            e.Handled = true;
+            await CommitMediaSeekAsync(MediaSeek.Value);
+        }
+        else if (e.Key is Key.Left or Key.Right or Key.PageUp or Key.PageDown)
+        {
+            // Keyboard adjustment pending Enter: hold the tick off the value.
+            _mediaSeekDragging = true;
+        }
+    }
+
+    private async Task CommitMediaSeekAsync(double percent)
+    {
+        try
+        {
+            if (_lastMediaState is not { } media)
+            {
+                return;
+            }
+
+            if (!MediaSeekTarget.TryCompute(media.Duration, media.MinSeekTime, media.MaxSeekTime, percent, out var target))
+            {
+                return;
+            }
+
+            if (await _mediaModule.Service.TrySeekAsync(target))
+            {
+                await RefreshMediaAsync();
+            }
+            else
+            {
+                // Refused (or session can't seek): re-apply the true
+                // position instead of leaving the thumb lying.
+                await RefreshMediaAsync();
+            }
+        }
+        finally
+        {
+            _mediaSeekDragging = false;
+        }
     }
 
     // ---------------------------------------------------------------- volume

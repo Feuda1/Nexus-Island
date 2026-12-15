@@ -77,3 +77,34 @@ public static class MediaTimeFormatter
         return projected;
     }
 }
+
+/// <summary>
+/// Maps a seek-bar percent (0..100) to an absolute SMTC position (MED-6).
+/// The raw percent position is clamped into the session's advertised seek
+/// window [minSeek, maxSeek] (live streams often allow only a sub-window);
+/// unusable bounds are ignored in favour of [0, duration]. Unknown duration
+/// or a NaN percent cannot seek — returns false instead of guessing.
+/// </summary>
+public static class MediaSeekTarget
+{
+    public static bool TryCompute(
+        TimeSpan duration,
+        TimeSpan minSeek,
+        TimeSpan maxSeek,
+        double percent,
+        out TimeSpan target)
+    {
+        target = TimeSpan.Zero;
+        if (duration <= TimeSpan.Zero || double.IsNaN(percent))
+        {
+            return false;
+        }
+
+        double p = Math.Clamp(percent, 0, 100);
+        TimeSpan raw = TimeSpan.FromSeconds(duration.TotalSeconds * p / 100.0);
+        TimeSpan lo = minSeek > TimeSpan.Zero && minSeek < duration ? minSeek : TimeSpan.Zero;
+        TimeSpan hi = maxSeek > lo && maxSeek < duration ? maxSeek : duration;
+        target = raw < lo ? lo : raw > hi ? hi : raw;
+        return true;
+    }
+}

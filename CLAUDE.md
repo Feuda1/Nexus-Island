@@ -6,7 +6,7 @@
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts/build.ps1   # сборка Release
-powershell -ExecutionPolicy Bypass -File scripts/test.ps1    # xUnit (739 тестов, вкл. SQLite-интеграцию)
+powershell -ExecutionPolicy Bypass -File scripts/test.ps1    # xUnit (753 теста, вкл. SQLite-интеграцию)
 .\src\NexusIsland\bin\Release\net8.0-windows10.0.19041.0\NexusIsland.exe
 ```
 

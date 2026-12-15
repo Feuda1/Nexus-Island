@@ -31,7 +31,12 @@ internal sealed class MediaService : IDisposable
         // MED-5: enumeration snapshot for the session switcher chips;
         // SelectedSessionIndex indexes into it (-1 when none selected).
         IReadOnlyList<MediaSessionInfo>? Sessions = null,
-        int SelectedSessionIndex = -1);
+        int SelectedSessionIndex = -1,
+        // MED-6: advertised seek window (absolute timeline positions).
+        // Sessions without a window report 0/0 — the shell then seeks
+        // within [0, Duration] via Core MediaSeekTarget.
+        TimeSpan MinSeekTime = default,
+        TimeSpan MaxSeekTime = default);
 
     private GlobalSystemMediaTransportControlsSessionManager? _manager;
 
@@ -246,6 +251,9 @@ internal sealed class MediaService : IDisposable
 
             var position = timeline is null ? TimeSpan.Zero : timeline.Position;
             var duration = timeline is null ? TimeSpan.Zero : timeline.EndTime - timeline.StartTime;
+            // MED-6: seek window advertised by the session (absolute positions).
+            var minSeek = timeline?.MinSeekTime ?? TimeSpan.Zero;
+            var maxSeek = timeline?.MaxSeekTime ?? TimeSpan.Zero;
             // MED-4: anchor + rate for shell-side position projection.
             // WinRT projects LastUpdatedTime to DateTimeOffset (UTC);
             // default (MinValue) means the session never anchored a position.
@@ -265,7 +273,9 @@ internal sealed class MediaService : IDisposable
                 PositionUpdatedAt: anchor,
                 PlaybackRate: rate,
                 Sessions: snap.Infos,
-                SelectedSessionIndex: snap.SelectedIndex);
+                SelectedSessionIndex: snap.SelectedIndex,
+                MinSeekTime: minSeek,
+                MaxSeekTime: maxSeek);
         }
         catch
         {
@@ -286,6 +296,26 @@ internal sealed class MediaService : IDisposable
     public async Task PreviousAsync()
     {
         try { if (_snapshot.Selected is { } s) await s.TrySkipPreviousAsync(); } catch { }
+    }
+
+    /// <summary>MED-6: seek the selected session to an absolute timeline
+    /// position. The SDK contract declares the parameter Int64 in 100-ns
+    /// ticks (same unit as the TimeSpan-valued timeline properties); the
+    /// XML docs don't state units, so this rests on the WinRT TimeSpan
+    /// convention. Sessions without seek support simply refuse (false) —
+    /// the shell treats that as "cannot seek here", never an error.</summary>
+    public async Task<bool> TrySeekAsync(TimeSpan target)
+    {
+        try
+        {
+            if (_snapshot.Selected is { } s)
+            {
+                return await s.TryChangePlaybackPositionAsync(target.Ticks);
+            }
+        }
+        catch { }
+
+        return false;
     }
 
     public void Dispose()

@@ -169,9 +169,17 @@
                                 <Grid Margin="0,6,0,0">
                                     <WrapPanel x:Name="MediaSessionPanel" Visibility="Collapsed" />
                                 </Grid>
-                                <ProgressBar x:Name="MediaProgress" Height="4" Minimum="0" Maximum="100" Value="0"
-                                             Margin="0,10,0,4" Foreground="{DynamicResource AccentBrush}"
-                                             Background="{DynamicResource TrackBgBrush}" BorderThickness="0" />
+                                <!-- MED-6: seek slider (was a read-only ProgressBar);
+                                     ValueChanged only marks the drag — the seek commits
+                                     on release/Enter, never mid-drag. -->
+                                <Slider x:Name="MediaSeek" Style="{StaticResource NexusSlider}" Minimum="0" Maximum="100" Value="0"
+                                        SmallChange="1" LargeChange="10" Focusable="True" IsTabStop="True"
+                                        Margin="0,6,0,2" Height="18" IsMoveToPointEnabled="True"
+                                        AutomationProperties.Name="Позиция воспроизведения. Стрелки — шаг, Enter — перемотка"
+                                        Thumb.DragStarted="MediaSeek_DragStarted"
+                                        Thumb.DragCompleted="MediaSeek_DragCompleted"
+                                        PreviewMouseLeftButtonUp="MediaSeek_PreviewMouseLeftButtonUp"
+                                        PreviewKeyDown="MediaSeek_PreviewKeyDown" />
                                 <Grid>
                                     <TextBlock x:Name="MediaPosition" Style="{StaticResource Text.Caption}" Text="0:00" />
                                     <TextBlock x:Name="MediaDuration" Style="{StaticResource Text.Caption}"
