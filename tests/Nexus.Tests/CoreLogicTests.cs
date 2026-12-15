@@ -157,6 +157,54 @@ public class ClipboardHistoryTests
         Assert.Equal(new[] { "cat pinned", "cat newest", "cat older" }, filtered);
     }
 
+    // CLIP-5: search must reach pinned entries as ordinary matches — a
+    // pinned-only hit returns the pinned entry (case-insensitively), and a
+    // pinned entry that does not match the query is excluded like any other.
+    [Fact]
+    public void Filter_PinnedOnlyMatch_ReturnsPinnedEntry()
+    {
+        var history = new ClipboardHistory();
+        history.Add("pinned needle");
+        history.TogglePin(history.Entries[0].Id);
+        history.Add("fresh hay");
+        history.Add("another hay");
+
+        var hit = Assert.Single(history.Filter("NEEDLE"));
+        Assert.Equal("pinned needle", hit.Text);
+        Assert.True(hit.IsPinned);
+    }
+
+    [Fact]
+    public void Filter_ExcludesNonMatchingPinned()
+    {
+        var history = new ClipboardHistory();
+        history.Add("pinned haystack");
+        history.TogglePin(history.Entries[0].Id);
+        history.Add("fresh needle");
+
+        // Precondition: TogglePin no-ops silently on unknown ids — guard
+        // against this test quietly degrading into a plain filter test.
+        Assert.True(history.Entries.Single(e => e.Text == "pinned haystack").IsPinned);
+
+        var hit = Assert.Single(history.Filter("needle"));
+        Assert.Equal("fresh needle", hit.Text);
+        Assert.False(hit.IsPinned);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("   ")]
+    public void Filter_BlankQuery_ReturnsDisplayOrderPinnedFirst(string? query)
+    {
+        var history = new ClipboardHistory();
+        history.Add("pinned");
+        history.TogglePin(history.Entries[0].Id);
+        history.Add("fresh");
+
+        Assert.Equal(new[] { "pinned", "fresh" }, history.Filter(query).Select(e => e.Text).ToArray());
+    }
+
     [Fact]
     public void Cap_KeepsNewestUnpinnedAndAllPinned()
     {
