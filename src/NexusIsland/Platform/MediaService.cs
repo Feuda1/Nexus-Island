@@ -21,7 +21,12 @@ internal sealed class MediaService : IDisposable
         TimeSpan Duration,
         // MED-3: session owner app id (SourceAppUserModelId), formatted by
         // the shell via the Core sanitizer. Empty when unknown.
-        string SourceAppId = "");
+        string SourceAppId = "",
+        // MED-4: SMTC position anchor — Position is the position AT
+        // PositionUpdatedAt; the shell extrapolates from there while
+        // playing. Null/0 when the session reports no timeline.
+        DateTimeOffset? PositionUpdatedAt = null,
+        double PlaybackRate = 0);
 
     private GlobalSystemMediaTransportControlsSessionManager? _manager;
     private GlobalSystemMediaTransportControlsSession? _session;
@@ -91,6 +96,13 @@ internal sealed class MediaService : IDisposable
 
             var position = timeline is null ? TimeSpan.Zero : timeline.Position;
             var duration = timeline is null ? TimeSpan.Zero : timeline.EndTime - timeline.StartTime;
+            // MED-4: anchor + rate for shell-side position projection.
+            // WinRT projects LastUpdatedTime to DateTimeOffset (UTC);
+            // default (MinValue) means the session never anchored a position.
+            DateTimeOffset? anchor = timeline?.LastUpdatedTime is { } updated && updated != default
+                ? updated.ToUniversalTime()
+                : null;
+            double rate = playback?.PlaybackRate ?? 0;
             return new MediaState(
                 IsAvailable: true,
                 IsPlaying: playing,
@@ -99,7 +111,9 @@ internal sealed class MediaService : IDisposable
                 AlbumArtPng: art,
                 Position: position,
                 Duration: duration,
-                SourceAppId: _session.SourceAppUserModelId ?? string.Empty);
+                SourceAppId: _session.SourceAppUserModelId ?? string.Empty,
+                PositionUpdatedAt: anchor,
+                PlaybackRate: rate);
         }
         catch
         {

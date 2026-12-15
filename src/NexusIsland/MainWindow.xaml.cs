@@ -83,6 +83,8 @@ public partial class MainWindow : Window
     private readonly DispatcherTimer _pomoTimer = new() { Interval = TimeSpan.FromMilliseconds(250) };
     private PomodoroTimer _pomodoro = null!; // created from settings in ctor (WRK-2)
     private PomodoroStats _pomodoroStats = null!; // created from settings in ctor (WRK-3)
+    private readonly DispatcherTimer _mediaTickTimer = new() { Interval = TimeSpan.FromSeconds(1) };
+    private MediaService.MediaState? _lastMediaState; // MED-4: last applied state, re-projected each tick
     private DateTimeOffset _pomoLastTick = DateTimeOffset.Now;
 
     /// <summary>Raised so the tray menu checkboxes can mirror island state.</summary>
@@ -112,6 +114,7 @@ public partial class MainWindow : Window
         Loaded += OnLoaded;
 
         _clockTimer.Tick += OnClockTick;
+        _mediaTickTimer.Tick += OnMediaTick;
         _pomoTimer.Tick += OnPomoTick;
         _pomodoro = CreatePomodoroFromSettings();
         _pomodoro.PhaseCompleted += NotifyPomoPhaseCompleted;
@@ -211,6 +214,7 @@ public partial class MainWindow : Window
         _imageClipboardTimer.Stop();
         _fullscreenTimer.Stop();
         _pomoTimer.Stop();
+        _mediaTickTimer.Stop();
         _collapseTimer.Stop();
         _notificationTimer.Stop();
 
@@ -243,6 +247,7 @@ public partial class MainWindow : Window
     {
         if (state == IslandState.Hidden)
         {
+            _mediaTickTimer.Stop(); // MED-4 review: early return must not skip the stop
             _state = IslandState.Hidden;
             Hide();
             return;
@@ -296,6 +301,7 @@ public partial class MainWindow : Window
             }
 
             RefreshNotificationUi();
+            _mediaTickTimer.Start(); // MED-4: live position while expanded
         }
 
         if (state == IslandState.Notification)
@@ -310,6 +316,7 @@ public partial class MainWindow : Window
 
         if (state != IslandState.Expanded)
         {
+            _mediaTickTimer.Stop(); // MED-4: no idle wakeups while collapsed
             SetKeyboardInteractive(false);
         }
     }
@@ -1202,8 +1209,24 @@ public partial class MainWindow : Window
         }
     }
 
+    // MED-4: while expanded, re-project the last SMTC anchor every second
+    // so the bar/clock actually move during playback (SMTC itself only
+    // raises change events on seek/track boundaries). Tick is started and
+    // stopped with the Expanded state in SetState — no idle wakeups.
+    private void OnMediaTick(object? sender, EventArgs e)
+    {
+        // Skip when nothing can move: no session, or paused (projection is
+        // static then). Playing-but-anchorless still re-applies harmlessly
+        // until the next SMTC event lands a fresh state.
+        if (_lastMediaState is { IsAvailable: true, IsPlaying: true } media)
+        {
+            ApplyMediaState(media);
+        }
+    }
+
     private void ApplyMediaState(MediaService.MediaState media)
     {
+        _lastMediaState = media;
         if (!media.IsAvailable || string.IsNullOrWhiteSpace(media.Title))
         {
             MediaTitle.Text = "Ничего не воспроизводится";
@@ -1228,11 +1251,13 @@ public partial class MainWindow : Window
         };
         IdleMediaText.Text = string.IsNullOrWhiteSpace(media.Artist) ? media.Title : $"{media.Title} — {media.Artist}";
 
-        double total = media.Duration.TotalSeconds;
-        MediaProgress.Maximum = total > 0 ? 100 : 1;
-        MediaProgress.Value = total > 0 ? Math.Clamp(100.0 * media.Position.TotalSeconds / total, 0, 100) : 0;
-        MediaPosition.Text = FormatTime(media.Position);
-        MediaDuration.Text = "-" + FormatTime(total > 0 ? media.Duration - media.Position : TimeSpan.Zero);
+        // MED-4: project the SMTC anchor to now (frozen between SMTC events).
+        TimeSpan position = MediaTimeFormatter.ProjectPosition(
+            media.Position, media.Duration, media.PositionUpdatedAt, media.PlaybackRate, media.IsPlaying, DateTimeOffset.Now);
+        MediaProgress.Maximum = media.Duration.TotalSeconds > 0 ? 100 : 1;
+        MediaProgress.Value = MediaTimeFormatter.Percent(position, media.Duration);
+        MediaPosition.Text = MediaTimeFormatter.Format(position);
+        MediaDuration.Text = MediaTimeFormatter.FormatRemaining(media.Duration, position);
         PlayPauseIcon.Data = (Geometry)FindResource(media.IsPlaying ? "Icon.Pause" : "Icon.Play");
 
         if (media.AlbumArtPng is { Length: > 0 } art)
@@ -1260,14 +1285,6 @@ public partial class MainWindow : Window
             _lastArtHash = 0;
             AlbumArt.Source = null;
         }
-    }
-
-    private static string FormatTime(TimeSpan value)
-    {
-        if (value < TimeSpan.Zero) value = TimeSpan.Zero;
-        return value.TotalHours >= 1
-            ? $"{(int)value.TotalHours}:{value.Minutes:00}:{value.Seconds:00}"
-            : $"{value.Minutes}:{value.Seconds:00}";
     }
 
     private async void PlayPauseButton_Click(object sender, RoutedEventArgs e)
