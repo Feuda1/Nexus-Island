@@ -1585,6 +1585,23 @@ public partial class MainWindow : Window
         }
     }
 
+    // SRV-3: session-only AI counters (never persisted, reset on restart).
+    private int _aiSessionRequests;
+    private int _aiSessionAnswers;
+    private long _aiSessionAnswerChars;
+
+    private void RecordAiSessionAsk(string answerText)
+    {
+        _aiSessionRequests++;
+        if (!string.IsNullOrWhiteSpace(answerText))
+        {
+            _aiSessionAnswers++;
+            _aiSessionAnswerChars += answerText.Length;
+        }
+
+        AiStatsText.Text = $"За сессию: запросов {_aiSessionRequests} · ответов {_aiSessionAnswers} · символов {_aiSessionAnswerChars}";
+    }
+
     private async void AiAsk_Click(object sender, RoutedEventArgs e)
     {
         string prompt = AiPromptBox.Text?.Trim() ?? string.Empty;
@@ -1702,6 +1719,9 @@ public partial class MainWindow : Window
         {
             // E.g. a previously stored key with characters invalid for Bearer:
             // the message is key-free by construction, so show it directly.
+            // SRV-3 review: _aiLastAnswerText deliberately stays "" here —
+            // no answer was produced, so the stream offsets copy the
+            // request-only accounting below.
             AiAnswer.Text = ex.Message;
         }
         catch (Exception ex)
@@ -1712,6 +1732,20 @@ public partial class MainWindow : Window
         }
         finally
         {
+            // SRV-3: every ask that reached the stream counts as a request;
+            // _aiLastAnswerText holds the visible answer (full or partial)
+            // for answer/char accounting, "" for empty/error-only outcomes.
+            // Guarded (SRV-3 review): a stats failure must never skip the
+            // control restore below — frozen buttons would wedge the page.
+            try
+            {
+                RecordAiSessionAsk(_aiLastAnswerText);
+            }
+            catch (Exception ex)
+            {
+                FileLogger.Write($"ai session stats failed: {ex.Message}");
+            }
+
             AiAskButton.IsEnabled = true;
             AiPresetPanel.IsEnabled = true;
             AiHistoryCheckBox.IsEnabled = true;
