@@ -2669,7 +2669,136 @@ public partial class MainWindow : Window
     private void ClipboardFilter_TextChanged(object sender, TextChangedEventArgs e)
     {
         _clipboardShown = 8; // a new query starts from the first page
+        _clipboardSelectedIndex = 0; // CLIP-12: selection restarts at the top hit
         RefreshClipboardUi();
+    }
+
+    // CLIP-12: keyboard selection over the FILTERED clipboard list (index in
+    // filtered order; only _clipboardShown rows are rendered, Down pulls the
+    // next page in at the boundary). Session-only, never persisted.
+    private int _clipboardSelectedIndex;
+
+    private int ClipboardFilteredCount()
+    {
+        string query = ClipboardFilterBox?.Text ?? string.Empty;
+        return _clipboardModule.History.Filter(query).Count;
+    }
+
+    private void ApplyClipboardSelectionHighlight()
+    {
+        int ordinal = 0;
+        foreach (var child in ClipboardList.Children)
+        {
+            if (child is not Button row) continue;
+            if (ordinal == _clipboardSelectedIndex)
+            {
+                row.SetResourceReference(BackgroundProperty, "CardBgBrush");
+            }
+            else
+            {
+                row.Background = Brushes.Transparent;
+            }
+
+            ordinal++;
+        }
+    }
+
+    private void SetClipboardSelected(int filteredIndex)
+    {
+        int total = ClipboardFilteredCount();
+        _clipboardSelectedIndex = LauncherSelection.Clamp(filteredIndex, total);
+        if (_clipboardSelectedIndex >= _clipboardShown && total > _clipboardShown)
+        {
+            // Stepped past the rendered page: grow by a PAGE (review perf:
+            // +1/step rebuilt everything — incl. image thumbnail decodes —
+            // on every key repeat). Rows rebuild in RefreshClipboardUi.
+            _clipboardShown = Math.Min(total, _clipboardShown + 8);
+            RefreshClipboardUi();
+            return;
+        }
+
+        ApplyClipboardSelectionHighlight();
+        ScrollClipboardSelectionIntoView();
+    }
+
+    /// <summary>CLIP-12 review: the selected row must be VISIBLE — with the
+    /// list taller than its 430px viewport, arrowing far down (or a pin
+    /// re-sort) could highlight a row below the fold and Enter would copy
+    /// something unseen. BringIntoView is a no-op when already visible.</summary>
+    private void ScrollClipboardSelectionIntoView()
+    {
+        int ordinal = 0;
+        foreach (var child in ClipboardList.Children)
+        {
+            if (child is not Button row) continue;
+            if (ordinal == _clipboardSelectedIndex)
+            {
+                row.BringIntoView();
+                return;
+            }
+
+            ordinal++;
+        }
+    }
+
+    /// <summary>CLIP-12 review parity with LAU-3: after a pin toggle re-sorts
+    /// the filtered list, selection follows the ENTRY, not the stale index.</summary>
+    private void SelectClipboardById(Guid id)
+    {
+        string query = ClipboardFilterBox?.Text ?? string.Empty;
+        var entries = _clipboardModule.History.Filter(query);
+        for (int i = 0; i < entries.Count; i++)
+        {
+            if (entries[i].Id == id)
+            {
+                SetClipboardSelected(i);
+                return;
+            }
+        }
+    }
+
+    /// <summary>CLIP-12: arrows/Enter in the filter box. Preview (tunnel)
+    /// phase + modifier guard, for the same reasons as the launcher search
+    /// (LAU-3): TextBox class handler eats arrows in the bubble phase, and
+    /// modified chords belong to the text box.</summary>
+    private void ClipboardFilter_PreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        if (Keyboard.Modifiers != ModifierKeys.None) return;
+        int total = ClipboardFilteredCount();
+        if (e.Key == Key.Down && total > 0)
+        {
+            SetClipboardSelected(LauncherSelection.Move(_clipboardSelectedIndex, +1, total));
+            e.Handled = true;
+        }
+        else if (e.Key == Key.Up && total > 0)
+        {
+            SetClipboardSelected(LauncherSelection.Move(_clipboardSelectedIndex, -1, total));
+            e.Handled = true;
+        }
+        else if (e.Key == Key.Enter && total > 0)
+        {
+            int index = LauncherSelection.Clamp(_clipboardSelectedIndex, total);
+            string query = ClipboardFilterBox?.Text ?? string.Empty;
+            var entries = _clipboardModule.History.Filter(query);
+            if (index < entries.Count)
+            {
+                // Same path as a row click: copy + collapse on success.
+                if (TryCopyEntryToClipboard(entries[index]))
+                {
+                    SetState(IslandState.Idle);
+                }
+            }
+
+            e.Handled = true;
+        }
+        else if (e.Key == Key.Escape)
+        {
+            // CLIP-12 review: parity with the launcher search — Escape leaves
+            // keyboard-interactive mode and collapses instead of no-op'ing.
+            SetKeyboardInteractive(false);
+            SetState(IslandState.Idle);
+            e.Handled = true;
+        }
     }
 
     private void ClipboardMore_Click(object sender, RoutedEventArgs e)
@@ -2710,11 +2839,14 @@ public partial class MainWindow : Window
             : "Ничего не найдено по запросу.";
 
         int rendered = Math.Min(entries.Count, _clipboardShown);
+        _clipboardSelectedIndex = LauncherSelection.Clamp(_clipboardSelectedIndex, entries.Count);
         DateTimeOffset now = DateTimeOffset.Now; // CLIP-6: one clock per render, like PER-2
-        foreach (var entry in entries.Take(rendered))
+        for (int i = 0; i < rendered; i++)
         {
-            ClipboardList.Children.Add(BuildClipboardRow(entry, now));
+            ClipboardList.Children.Add(BuildClipboardRow(entries[i], now, i));
         }
+
+        ApplyClipboardSelectionHighlight();
 
         ClipboardMoreButton.Visibility = entries.Count > rendered ? Visibility.Visible : Visibility.Collapsed;
         if (entries.Count > rendered)
@@ -2723,7 +2855,7 @@ public partial class MainWindow : Window
         }
     }
 
-    private UIElement BuildClipboardRow(ClipboardEntry entry, DateTimeOffset now)
+    private UIElement BuildClipboardRow(ClipboardEntry entry, DateTimeOffset now, int rowIndex)
     {
         UIElement content;
         if (entry.Kind == ClipboardEntryKind.Image && entry.ImagePng is { Length: > 0 } png)
@@ -2825,6 +2957,7 @@ public partial class MainWindow : Window
             _clipboardModule.History.TogglePin(entry.Id);
             _clipboardModule.Save();
             RefreshClipboardUi();
+            SelectClipboardById(entry.Id); // CLIP-12: selection follows the entry across the re-sort
         };
 
         // CLIP-7: re-copy without leaving the page (the row click itself
@@ -2867,6 +3000,7 @@ public partial class MainWindow : Window
         var button = new Button
         {
             Content = panel,
+            Tag = entry.Id, // CLIP-12: row identity (diagnostics; SelectClipboardById resolves via filtered order)
             Background = Brushes.Transparent,
             BorderThickness = new Thickness(0),
             HorizontalContentAlignment = HorizontalAlignment.Stretch,
@@ -2874,6 +3008,8 @@ public partial class MainWindow : Window
             Cursor = Cursors.Hand,
             Focusable = false,
         };
+        // CLIP-12: hover selects (mouse and keyboard agree, like LAU-3).
+        button.MouseEnter += (_, _) => SetClipboardSelected(rowIndex);
         button.Click += (_, _) =>
         {
             if (TryCopyEntryToClipboard(entry))

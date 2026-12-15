@@ -448,7 +448,8 @@
                                               Stroke="{DynamicResource TextTertiaryBrush}" StrokeThickness="1.6"
                                               Data="{StaticResource Icon.Search}" VerticalAlignment="Center" />
                                         <TextBox x:Name="ClipboardFilterBox" Grid.Column="1" Style="{StaticResource SearchBox}"
-                                                 TextChanged="ClipboardFilter_TextChanged" ToolTip="Фильтр по истории: текст или «изображение»" />
+                                                 TextChanged="ClipboardFilter_TextChanged" PreviewKeyDown="ClipboardFilter_PreviewKeyDown"
+                                                 ToolTip="Фильтр по истории: текст или «изображение». Стрелки — выбор записи, Enter — копировать" />
                                     </Grid>
                                 </Border>
                                 <ScrollViewer MaxHeight="430" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Margin="0,6,0,0" PreviewMouseWheel="ScrollViewer_PreviewMouseWheel">
