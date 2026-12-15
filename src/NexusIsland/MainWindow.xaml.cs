@@ -18,6 +18,7 @@ using Button = System.Windows.Controls.Button;
 using KeyEventArgs = System.Windows.Input.KeyEventArgs;
 using MouseEventArgs = System.Windows.Input.MouseEventArgs;
 using WpfPath = System.Windows.Shapes.Path;
+using Ellipse = System.Windows.Shapes.Ellipse;
 
 namespace NexusIsland;
 
@@ -2629,16 +2630,43 @@ public partial class MainWindow : Window
         DateTimeOffset now = DateTimeOffset.Now;
         foreach (var item in items.Take(rendered))
         {
-            NotificationList.Children.Add(new TextBlock
+            // NOTIF-6: priority marker dot in a fixed-width gutter so texts
+            // stay aligned across rows. High=amber (attention, not error),
+            // Normal=accent, Low=quiet tertiary. SetResourceReference (NOT
+            // FindResource) so the fill re-resolves when ApplyTheme swaps the
+            // theme dictionary or an accent preset changes — a direct brush
+            // snapshot would keep the old theme's colors (review catch).
+            var row = new Grid { Margin = new Thickness(0, 0, 0, 4) };
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(14) });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            var dot = new Ellipse
+            {
+                Width = 6,
+                Height = 6,
+                HorizontalAlignment = HorizontalAlignment.Left,
+                VerticalAlignment = VerticalAlignment.Top,
+                Margin = new Thickness(1, 5, 0, 0),
+            };
+            dot.SetResourceReference(Ellipse.FillProperty, item.Priority switch
+            {
+                NotificationPriority.High => "WarningBrush",
+                NotificationPriority.Normal => "AccentBrush",
+                NotificationPriority.Low => "TextTertiaryBrush",
+                _ => "TextTertiaryBrush", // unseen future value: fail quiet
+            });
+            Grid.SetColumn(dot, 0);
+            row.Children.Add(dot);
+            var text = new TextBlock
             {
                 // PER-2: relative age instead of a bare HH:mm — rows from
                 // earlier days used to be indistinguishable from today's.
                 Text = $"{RelativeTime.Format(item.Timestamp, now)}  {item.Title} — {item.Body}",
                 Style = (Style)FindResource("Text.Secondary"),
                 TextTrimming = TextTrimming.CharacterEllipsis,
-                MaxWidth = 380,
-                Margin = new Thickness(0, 0, 0, 4),
-            });
+            };
+            Grid.SetColumn(text, 1);
+            row.Children.Add(text);
+            NotificationList.Children.Add(row);
         }
 
         NotificationsMoreButton.Visibility = items.Count > rendered ? Visibility.Visible : Visibility.Collapsed;
