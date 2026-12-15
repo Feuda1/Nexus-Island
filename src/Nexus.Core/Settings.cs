@@ -1,3 +1,5 @@
+using System.IO;
+
 namespace Nexus.Core;
 
 /// <summary>
@@ -63,6 +65,15 @@ public sealed class IslandSettings
 
     /// <summary>AI model id (AI-1).</summary>
     public string AiModel { get; set; } = AiChatConfig.DefaultModel;
+
+    /// <summary>
+    /// DEV-7: user-chosen repository folder for the Dev panel. Empty =
+    /// auto-discover (env / exe walk-up / default checkout). Sanitized
+    /// through <see cref="DevProjectPathRule.Sanitize"/>: absolute paths
+    /// only, normalized, drive root rejected — anything else becomes empty
+    /// (auto-discover) instead of breaking the panel.
+    /// </summary>
+    public string DevProjectPath { get; set; } = string.Empty;
 
     /// <summary>AI system-prompt preset id (AI-3); unknown ids sanitize to the default preset.</summary>
     public string AiPresetId { get; set; } = AiPresets.DefaultId;
@@ -133,6 +144,7 @@ public sealed class IslandSettings
             DisabledIsolatedModules = DisabledIsolatedModules?.Where(p => !string.IsNullOrWhiteSpace(p)).Distinct().ToList() ?? new(),
             AiBaseUrl = SanitizedAiBaseUrl(),
             AiModel = string.IsNullOrWhiteSpace(AiModel) ? AiChatConfig.DefaultModel : AiModel.Trim(),
+            DevProjectPath = DevProjectPathRule.Sanitize(DevProjectPath),
             AiPresetId = AiPresets.ById(AiPresetId).Id,
             AccentPresetId = AccentPresets.ById(AccentPresetId).Id,
             AiHistoryEnabled = AiHistoryEnabled,
@@ -161,6 +173,92 @@ public sealed class IslandSettings
         catch (ArgumentException)
         {
             return AiChatConfig.DefaultBaseUrl;
+        }
+    }
+}
+
+/// <summary>
+/// DEV-7: shape rule for the Dev panel's user-chosen repo folder. Pure
+/// string logic (no IO — existence checks stay in the shell): trim, strip
+/// one pair of surrounding quotes, require rooted absolute form, reject
+/// roots ("C:\" / UNC share root is never a repo), normalize via
+/// Path.GetFullPath (UNC repo paths inside a share are accepted).
+/// Anything unusable becomes "" = auto-discover, never an exception.
+/// </summary>
+public static class DevProjectPathRule
+{
+    public const int MaxLength = 260;
+
+    public static string Sanitize(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            return string.Empty;
+        }
+
+        string trimmed = path.Trim();
+        if (trimmed.Length >= 2 && trimmed[0] == '"' && trimmed[^1] == '"')
+        {
+            trimmed = trimmed[1..^1].Trim();
+        }
+
+        if (trimmed.Length == 0)
+        {
+            return string.Empty;
+        }
+
+        try
+        {
+            if (!Path.IsPathFullyQualified(trimmed))
+            {
+                return string.Empty;
+            }
+
+            // GetFullPath does NOT reject <>\"|?* on modern .NET — check
+            // explicitly. Indexed loop: only the drive colon at position 1
+            // is exempt (a later colon is an ADS-style segment — reject).
+            // Length is enforced AFTER normalization below, so redundant
+            // .\Sub\..\ segments that collapse under the cap still pass.
+            char[] invalid = Path.GetInvalidFileNameChars();
+            for (int i = 0; i < trimmed.Length; i++)
+            {
+                char c = trimmed[i];
+                bool isDriveColon = c == ':' && i == 1;
+                if (c != Path.DirectorySeparatorChar
+                    && c != Path.AltDirectorySeparatorChar
+                    && !isDriveColon
+                    && Array.IndexOf(invalid, c) >= 0)
+                {
+                    return string.Empty;
+                }
+            }
+
+            string full = Path.GetFullPath(trimmed);
+            string? root = Path.GetPathRoot(full);
+            // Compare separator-trimmed: a UNC share root ("\\srv\share") and
+            // its GetPathRoot ("\\srv\share\") differ by the trailing slash.
+            if (root is not null
+                && string.Equals(
+                    full.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar),
+                    root.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar),
+                    StringComparison.OrdinalIgnoreCase))
+            {
+                return string.Empty; // a root (drive or UNC share) is never a repository
+            }
+
+            // Normalize away a trailing separator ("E:\repo\" == "E:\repo").
+            if (full.Length > (root?.Length ?? 0))
+            {
+                full = full.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            }
+
+            return full.Length <= MaxLength ? full : string.Empty;
+        }
+        catch (Exception)
+        {
+            // Path.GetFullPath throws on some illegal shapes — untrusted
+            // settings/import content must degrade to auto-discover.
+            return string.Empty;
         }
     }
 }

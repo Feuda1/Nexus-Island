@@ -54,7 +54,12 @@ public partial class MainWindow : Window
     private readonly NotificationsModule _notificationsModule = new();
     private readonly ModuleRegistry _registry = new();
     private readonly IsolatedModuleHost _isolatedHost = new();
-    private readonly DevProjectService _devService = new();
+    // DEV-7: supplier reads the live setting (assigned in the ctor — a field
+    // initializer lambda may not touch _settings, CS0236).
+    private readonly DevProjectService _devService;
+    // DEV-7 review: only the newest dev-panel refresh may repaint — a slow
+    // expand-triggered load must not overwrite the folder pick's fresher one.
+    private int _devRefreshGeneration;
     private readonly SecretStore _secretStore = new();
     private readonly UpdateService _updateService = new();
     private string? _stagedUpdateVersion;
@@ -98,6 +103,7 @@ public partial class MainWindow : Window
         // while XAML loads: BAML sets slider values (coerced to their minimums), which
         // would otherwise fire ValueChanged and overwrite the file with init artifacts.
         _settings = _settingsStore.Load();
+        _devService = new DevProjectService(() => _settings.DevProjectPath);
         _loadingSettings = true;
         InitializeComponent();
         _loadingSettings = false;
@@ -1472,17 +1478,60 @@ public partial class MainWindow : Window
 
     // ---------------------------------------------------------------- development (DEV-1)
 
+    // DEV-7: pick the repository folder for the dev panel. The folder must
+    // be a git worktree; anything else is rejected with the current choice
+    // kept (honest status, no silent swap to an unrelated directory).
+    private void DevFolder_Click(object sender, RoutedEventArgs e)
+    {
+        if (_loadingSettings) return;
+
+        var dialog = new OpenFolderDialog
+        {
+            Title = "Папка репозитория для панели разработки",
+        };
+        if (!string.IsNullOrWhiteSpace(_settings.DevProjectPath)
+            && Directory.Exists(_settings.DevProjectPath))
+        {
+            dialog.InitialDirectory = _settings.DevProjectPath;
+        }
+
+        if (dialog.ShowDialog(this) != true)
+        {
+            return;
+        }
+
+        string picked = DevProjectPathRule.Sanitize(dialog.FolderName);
+        if (picked.Length == 0 || !DevProjectService.IsGitWorktree(picked))
+        {
+            DevCurrentTask.Text = "Папка не похожа на git-репозиторий — выбор не изменён.";
+            return;
+        }
+
+        _settings.DevProjectPath = picked;
+        SaveSettings();
+        _ = RefreshDevUiAsync();
+    }
+
     private async Task RefreshDevUiAsync()
     {
+        int generation = ++_devRefreshGeneration;
         try
         {
             var snapshot = await _devService.LoadAsync();
             await Dispatcher.InvokeAsync(() =>
             {
+                if (generation != _devRefreshGeneration)
+                {
+                    return; // superseded by a newer refresh (review)
+                }
+                // DEV-7: the button tooltip always names the effective repo.
+                DevFolderButton.ToolTip = snapshot.RepoPath is null
+                    ? "Репозиторий не найден — выберите папку кнопкой «Папка…»"
+                    : $"Репозиторий: {snapshot.RepoPath}";
                 if (snapshot.RepoPath is null)
                 {
                     DevCurrentTask.Text = "Репозиторий не найден";
-                    DevLastDone.Text = "Укажите NEXUS_ISLAND_REPO или установите проект в E:\\Projects\\NexusIsland.";
+                    DevLastDone.Text = "Выберите папку кнопкой «Папка…» или укажите NEXUS_ISLAND_REPO.";
                     DevBacklog.Text = string.Empty;
                     DevBranch.Text = string.Empty;
                     DevCommits.Text = string.Empty;
@@ -2993,6 +3042,9 @@ public partial class MainWindow : Window
         // Isolated modules: refresh the list UI honestly. Hosts themselves
         // reconcile on next start (status text says so — no overclaim).
         RefreshIsolatedModulesUi();
+        // DEV-7 review: the imported DevProjectPath takes effect at once —
+        // the dev card must not keep showing the pre-import repository.
+        _ = RefreshDevUiAsync();
         SettingsTransferStatus.Text = "Настройки импортированы и применены (изолированные модули — со следующего запуска).";
     }
 

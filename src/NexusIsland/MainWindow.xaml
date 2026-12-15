@@ -258,8 +258,13 @@
                         <!-- Development (DEV-1): real project state from the repo -->
                         <Border x:Name="DevCard" Style="{StaticResource SectionCard}" Visibility="Collapsed">
                             <StackPanel>
-                                <TextBlock Text="Разработка Nexus Island" Style="{StaticResource Text.Caption}"
-                                           FontWeight="SemiBold" Margin="0,0,0,8" />
+                                <Grid Margin="0,0,0,8">
+                                    <TextBlock Text="Разработка Nexus Island" Style="{StaticResource Text.Caption}"
+                                               FontWeight="SemiBold" VerticalAlignment="Center" />
+                                    <Button x:Name="DevFolderButton" Content="Папка…" Click="DevFolder_Click"
+                                            Style="{StaticResource IconButton}" Width="64" Height="24" FontSize="11"
+                                            HorizontalAlignment="Right" ToolTip="Выбрать папку репозитория для панели разработки" />
+                                </Grid>
                                 <TextBlock x:Name="DevCurrentTask" Style="{StaticResource Text.Body}" TextWrapping="Wrap" Text="—" />
                                 <TextBlock x:Name="DevLastDone" Style="{StaticResource Text.Secondary}" Margin="0,4,0,0"
                                            TextWrapping="Wrap" />

@@ -5,16 +5,18 @@ using Nexus.Core;
 namespace NexusIsland.Platform;
 
 /// <summary>
-/// Reads the Nexus Island development repository for the in-island Dev panel (DEV-1).
-/// Repo discovery order (no configuration needed):
-///   1. $NEXUS_ISLAND_REPO env override,
-///   2. walk up from the island exe directory looking for PROJECT_STATE.md + .git,
-///   3. E:\Projects\NexusIsland (this machine's checkout).
+/// Reads the development repository for the in-island Dev panel (DEV-1).
+/// Repo discovery order:
+///   1. DEV-7 user setting (Settings.DevProjectPath) — a git worktree,
+///   2. $NEXUS_ISLAND_REPO env override,
+///   3. walk up from the island exe directory looking for PROJECT_STATE.md + .git,
+///   4. E:\Projects\NexusIsland (this machine's checkout).
 /// Everything fails soft: missing repo/files/git yields empty sections ("—" in UI),
 /// never fabricated activity. Git is invoked read-only (`git -C &lt;dir&gt; log`), 3s timeout.
 /// </summary>
 internal sealed class DevProjectService
 {
+    private readonly Func<string?> _configuredRootPath;
     public sealed record DevSnapshot(
         string? RepoPath,
         DevProjectState State,
@@ -25,10 +27,27 @@ internal sealed class DevProjectService
         int? Ahead = null,   // DEV-4: commits ahead of upstream; null = no upstream/unknown
         int? Behind = null); // DEV-4: commits behind upstream
 
-    public static string? FindRepoRoot()
+    /// <summary>DEV-7: <paramref name="configuredRootPath"/> supplies the
+    /// user setting (re-read on every Load, so changing it applies at once).</summary>
+    public DevProjectService(Func<string?>? configuredRootPath = null)
     {
+        _configuredRootPath = configuredRootPath ?? (() => null);
+    }
+
+    public static string? FindRepoRoot(string? configuredPath = null)
+    {
+        // DEV-7: explicit user choice outranks env/walk-up. Criterion is a
+        // git worktree (any project), not just this repo's markers.
+        if (!string.IsNullOrWhiteSpace(configuredPath) && IsGitWorktree(configuredPath))
+        {
+            return configuredPath;
+        }
+
         string? fromEnv = Environment.GetEnvironmentVariable("NEXUS_ISLAND_REPO");
-        if (!string.IsNullOrWhiteSpace(fromEnv) && IsRepoRoot(fromEnv))
+        // DEV-7 review: env accepts any worktree too (incl. linked worktrees
+        // with a .git FILE) — same leniency as the configured path, so the
+        // two explicit overrides never disagree about what a repo is.
+        if (!string.IsNullOrWhiteSpace(fromEnv) && IsGitWorktree(fromEnv))
         {
             return fromEnv;
         }
@@ -49,9 +68,22 @@ internal sealed class DevProjectService
         && File.Exists(Path.Combine(path, "PROJECT_STATE.md"))
         && Directory.Exists(Path.Combine(path, ".git"));
 
+    // DEV-7: user-picked folders may be ANY git project. A worktree has a
+    // .git directory (normal repo) or a .git FILE (linked worktree/submodule
+    // pointer) — accept both. Parsing of PROJECT_STATE/BACKLOG is optional
+    // per-folder (missing files parse to empty sections, never fake data).
+    internal static bool IsGitWorktree(string path) =>
+        Directory.Exists(path)
+        && (Directory.Exists(Path.Combine(path, ".git"))
+            || File.Exists(Path.Combine(path, ".git")));
+
     public DevSnapshot Load()
     {
-        string? root = FindRepoRoot();
+        string? configured = null;
+        try { configured = _configuredRootPath(); }
+        catch (Exception ex) { FileLogger.Write($"dev panel: configured path read failed: {ex.Message}"); }
+
+        string? root = FindRepoRoot(configured);
         if (root is null)
         {
             return new DevSnapshot(null, DevProjectState.Empty,
