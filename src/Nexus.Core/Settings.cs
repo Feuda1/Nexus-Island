@@ -36,6 +36,11 @@ public sealed class IslandSettings
     /// session-summary notification on exit. 0 = off.</summary>
     public int GamingSessionSummaryMinutes { get; set; } = 10;
 
+    /// <summary>AUTO-2: suppress notification popups while a fullscreen app
+    /// runs (third DND source next to the manual toggle and the schedule).
+    /// The manual flag, tray checkbox and schedule keep their own meaning.</summary>
+    public bool DndDuringFullscreen { get; set; } = true;
+
     public List<string> PinnedAppIds { get; set; } = new();
 
     /// <summary>Ids of isolated modules (MOD-2) the user disabled in settings; not auto-started.</summary>
@@ -94,6 +99,7 @@ public sealed class IslandSettings
             ClipboardRetentionDays = ClipboardRetentionDays,
             ClipboardRetentionDaysCount = Math.Clamp(ClipboardRetentionDaysCount, 1, 365),
             HideOnFullscreen = HideOnFullscreen,
+            DndDuringFullscreen = DndDuringFullscreen,
             ShowTrayIcon = ShowTrayIcon,
             CpuWarningThreshold = Math.Clamp(CpuWarningThreshold, 0, 100),
             GamingSessionSummaryMinutes = Math.Clamp(GamingSessionSummaryMinutes, 0, 480),

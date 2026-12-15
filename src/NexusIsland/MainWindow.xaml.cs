@@ -162,6 +162,11 @@ public partial class MainWindow : Window
         _clipboardTimer.Start();
         _imageClipboardTimer.Start();
         _fullscreenTimer.Start();
+        // AUTO-2 review (pre-existing GAM-1 lag): evaluate once now so a
+        // fullscreen app already running at launch does not leave
+        // _fullscreenActive stale-false (and effective DND wrong) for the
+        // first 2s tick.
+        OnFullscreenTick(null, EventArgs.Empty);
 
         _mediaModule.Service.Changed += (_, _) => Dispatcher.InvokeAsync(RefreshMediaAsync);
         _ = RefreshMediaAsync();
@@ -677,7 +682,12 @@ public partial class MainWindow : Window
     private string _lastGamingText = string.Empty;
     private string _lastActiveLabel = string.Empty;
 
-    private bool EffectiveDoNotDisturb => _settings.DoNotDisturb || _dndBySchedule;
+    // AUTO-2: effective DND = manual toggle OR schedule window OR (when the
+    // setting is on) a running fullscreen app. Only the popup is gated;
+    // notifications still persist (see PushNotification).
+    private bool EffectiveDoNotDisturb =>
+        _settings.DoNotDisturb || _dndBySchedule
+        || (_settings.DndDuringFullscreen && _fullscreenActive);
 
     private void EvaluateDndSchedule()
     {
@@ -864,6 +874,12 @@ public partial class MainWindow : Window
         // keeps the previous gaming text instead of clearing the mode.
         bool wasFullscreen = _fullscreenActive;
         _fullscreenActive = fullscreen;
+        // AUTO-2: the bell icon reflects the fullscreen DND source too.
+        if (fullscreen != wasFullscreen)
+        {
+            UpdateDndIcon();
+        }
+
         if (fullscreen)
         {
             if (!wasFullscreen)
@@ -2277,6 +2293,7 @@ public partial class MainWindow : Window
             ClipboardCheckBox.IsChecked = _settings.ClipboardHistoryEnabled;
             FullscreenCheckBox.IsChecked = _settings.HideOnFullscreen;
             GamingSummaryCheckBox.IsChecked = _settings.GamingSessionSummaryMinutes > 0;
+            DndDuringFullscreenCheckBox.IsChecked = _settings.DndDuringFullscreen;
             AutoRestartCheckBox.IsChecked = _settings.AutoRestartIsolatedModules;
             _isolatedHost.AutoRestartEnabled = _settings.AutoRestartIsolatedModules;
             CpuThresholdSlider.Value = _settings.CpuWarningThreshold;
@@ -2704,6 +2721,10 @@ public partial class MainWindow : Window
         SaveSettings();
         RefreshDndScheduleChips();
         EvaluateDndSchedule();
+        // Review minor (pre-existing): EvaluateDndSchedule early-returns
+        // when the active flag is unchanged, which would leave the bell
+        // tooltip showing the previous preset's end time. Repaint anyway.
+        UpdateDndIcon();
     }
 
     private void RefreshDndScheduleChips()
@@ -2760,6 +2781,16 @@ public partial class MainWindow : Window
         }
     }
 
+    private void DndDuringFullscreen_Click(object sender, RoutedEventArgs e)
+    {
+        if (_loadingSettings) return;
+        _settings.DndDuringFullscreen = DndDuringFullscreenCheckBox.IsChecked == true;
+        SaveSettings();
+        // AUTO-2: repaint now — the effective source may have just changed
+        // while a fullscreen app is running.
+        UpdateDndIcon();
+    }
+
     private void GamingSummaryCheckBox_Click(object sender, RoutedEventArgs e)
     {
         if (_loadingSettings) return;
@@ -2799,9 +2830,13 @@ public partial class MainWindow : Window
         bool dnd = EffectiveDoNotDisturb;
         DndIcon.Data = (Geometry)FindResource(dnd ? "Icon.BellOff" : "Icon.Bell");
         DndIcon.Stroke = (Brush)FindResource(dnd ? "AccentBrush" : "TextSecondaryBrush");
+        // Source priority in the tooltip: schedule (has an end time) →
+        // fullscreen (transient) → manual → off.
         DndButton.ToolTip = _dndBySchedule
             ? $"Не беспокоить по расписанию до {DndSchedule.Format(_settings.DndEndMinutes)}"
-            : _settings.DoNotDisturb ? "Не беспокоить включён" : "Не беспокоить";
+            : _settings.DndDuringFullscreen && _fullscreenActive
+                ? "Не беспокоить в полноэкранной игре"
+                : _settings.DoNotDisturb ? "Не беспокоить включён" : "Не беспокоить";
     }
 
     // ---------------------------------------------------------------- header buttons / public API
@@ -2816,6 +2851,20 @@ public partial class MainWindow : Window
         {
             NotifTitle.Text = "Не беспокоить по расписанию";
             NotifBody.Text = $"Тихо до {DndSchedule.Format(_settings.DndEndMinutes)}. Расписание — в Настройках.";
+            SetState(IslandState.Notification);
+            return;
+        }
+
+        // AUTO-2: same dead-button trap as the schedule — the bell shows
+        // effective state but the manual flag is not the active source.
+        // (Review minor: when manual DND is ALSO on, say so — popups will
+        // not return on fullscreen exit alone.)
+        if (_settings.DndDuringFullscreen && _fullscreenActive)
+        {
+            NotifTitle.Text = "Не беспокоить в полноэкранной игре";
+            NotifBody.Text = _settings.DoNotDisturb
+                ? "Всплывающие уведомления выключены: полноэкранная игра и ручной режим. Настройки — в Настройках."
+                : "Всплывающие уведомления выключены до выхода из полноэкранного режима. Настройка — в Настройках.";
             SetState(IslandState.Notification);
             return;
         }
