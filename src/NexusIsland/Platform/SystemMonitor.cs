@@ -70,12 +70,12 @@ internal sealed class SystemMonitor : IDisposable
     private long _gpuSampleCount;
     private long _gpuLastOpenAttempt = long.MinValue / 2;
     private long _gpuOpenedAtSample;
-    // SYS-10: LUID key ("HIGH,LOW" hex) → DXGI adapter description. Built
-    // lazily on the first miss and rebuilt on later misses (throttled to
-    // every ~60 samples); a same-LUID description change (driver update
-    // while running) stays stale until restart — self-heals for any
-    // genuinely new adapter via the miss path.
-    private Dictionary<string, string> _gpuAdapterNames = new();
+    // SYS-10/11: LUID key ("HIGH,LOW" hex) → (DXGI description, dedicated
+    // video memory bytes). Built lazily on the first miss and rebuilt on
+    // later misses (throttled to every ~60 samples); a same-LUID change
+    // (driver update while running) stays stale until restart — self-heals
+    // for any genuinely new adapter via the miss path.
+    private Dictionary<string, (string Name, ulong DedicatedBytes)> _gpuAdapterNames = new();
     private long _gpuNamesLastAttempt = long.MinValue / 2;
 
     public SystemSnapshot Sample()
@@ -85,7 +85,7 @@ internal sealed class SystemMonitor : IDisposable
         var (driveName, drivePct) = SampleDrive();
         var (batteryPct, batteryState, batteryOnAc, batteryCharging) = SampleBattery();
         var (down, up) = SampleNetwork();
-        var (gpuPercent, gpuAdapterName) = SampleGpu();
+        var (gpuPercent, gpuAdapterName, gpuAdapterMemoryBytes) = SampleGpu();
 
         return new SystemSnapshot(
             CpuPercent: cpu,
@@ -108,8 +108,9 @@ internal sealed class SystemMonitor : IDisposable
             NetworkAdapterName: _networkInstance,
             BatteryOnAcPower: batteryOnAc,
             BatteryIsCharging: batteryCharging,
-            // SYS-10: adapter owning the busiest engine (DXGI name by LUID).
-            GpuAdapterName: gpuAdapterName);
+            // SYS-10/11: adapter owning the busiest engine (DXGI name + VRAM).
+            GpuAdapterName: gpuAdapterName,
+            GpuAdapterMemoryBytes: gpuAdapterMemoryBytes);
     }
 
     private double SampleCpu()
@@ -329,7 +330,7 @@ internal sealed class SystemMonitor : IDisposable
         }
     }
 
-    private (double? Percent, string? AdapterName) SampleGpu()
+    private (double? Percent, string? AdapterName, ulong? AdapterMemoryBytes) SampleGpu()
     {
         // SYS-2: PDH "GPU Engine(*) Utilization Percentage". Max across engine
         // instances approximates "time any engine was busy". Never fabricated:
@@ -364,12 +365,13 @@ internal sealed class SystemMonitor : IDisposable
 
                 var (percent, luidKey) = _gpuPdh?.SampleMaxPercent() ?? (null, null);
                 string? adapterName = null;
+                ulong? adapterMemoryBytes = null;
                 if (luidKey is not null)
                 {
-                    adapterName = ResolveGpuAdapterNameLocked(luidKey);
+                    (adapterName, adapterMemoryBytes) = ResolveGpuAdapterLocked(luidKey);
                 }
 
-                return (percent, adapterName);
+                return (percent, adapterName, adapterMemoryBytes);
             }
         }
         catch (Exception ex)
@@ -381,30 +383,34 @@ internal sealed class SystemMonitor : IDisposable
                 _gpuPdh = null; // reopen on a later sample window
             }
 
-            return (null, null);
+            return (null, null, null);
         }
     }
 
     /// <summary>
-    /// SYS-10: name lookup by LUID key. Caller holds _counterGate. The DXGI
-    /// map is rebuilt lazily (first miss) and retried at most every ~60
-    /// samples, so a transient DXGI failure cannot stampede CreateDXGI calls.
+    /// SYS-10/11: (name, dedicated bytes) lookup by LUID key. Caller holds
+    /// _counterGate. The DXGI map is rebuilt lazily (first miss) and retried
+    /// at most every ~60 samples, so a transient DXGI failure cannot
+    /// stampede CreateDXGI calls. Bytes pass through verbatim (0 stays 0 —
+    /// the formatter decides to omit the suffix).
     /// </summary>
-    private string? ResolveGpuAdapterNameLocked(string luidKey)
+    private (string? Name, ulong? DedicatedBytes) ResolveGpuAdapterLocked(string luidKey)
     {
-        if (_gpuAdapterNames.TryGetValue(luidKey, out string? name))
+        if (_gpuAdapterNames.TryGetValue(luidKey, out var hit))
         {
-            return name;
+            return (hit.Name, hit.DedicatedBytes);
         }
 
         if (_gpuSampleCount - _gpuNamesLastAttempt < 60)
         {
-            return null;
+            return (null, null);
         }
 
         _gpuNamesLastAttempt = _gpuSampleCount;
         _gpuAdapterNames = DxgiAdapters.TryGetAdapterNames();
-        return _gpuAdapterNames.TryGetValue(luidKey, out string? rebuilt) ? rebuilt : null;
+        return _gpuAdapterNames.TryGetValue(luidKey, out var rebuilt)
+            ? (rebuilt.Name, rebuilt.DedicatedBytes)
+            : (null, null);
     }
 
     private ProcessInfo? _lastTopCpu;
@@ -863,9 +869,12 @@ internal static class DxgiAdapters
     [UnmanagedFunctionPointer(CallingConvention.StdCall)]
     private delegate int GetDescDelegate(IntPtr self, IntPtr desc);
 
-    public static Dictionary<string, string> TryGetAdapterNames()
+    // SYS-11: values carry (description, dedicated video memory bytes); the
+    // bytes are kept verbatim — 0 for shared-only adapters, the formatter
+    // decides whether to show a suffix.
+    public static Dictionary<string, (string Name, ulong DedicatedBytes)> TryGetAdapterNames()
     {
-        var names = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var names = new Dictionary<string, (string Name, ulong DedicatedBytes)>(StringComparer.OrdinalIgnoreCase);
         IntPtr factory = IntPtr.Zero;
         try
         {
@@ -915,7 +924,7 @@ internal static class DxgiAdapters
                             if (!string.IsNullOrEmpty(text))
                             {
                                 string key = $"{unchecked((uint)desc.AdapterLuidHigh):X8},{desc.AdapterLuidLow:X8}";
-                                names[key] = text;
+                                names[key] = (text, desc.DedicatedVideoMemory.ToUInt64());
                             }
                         }
                     }

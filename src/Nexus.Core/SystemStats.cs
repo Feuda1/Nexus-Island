@@ -88,7 +88,10 @@ public sealed record SystemSnapshot(
     bool BatteryIsCharging = false,
     // SYS-10: friendly name of the adapter owning the busiest GPU engine
     // (DXGI description matched by LUID); null until resolved.
-    string? GpuAdapterName = null);
+    string? GpuAdapterName = null,
+    // SYS-11: that adapter's dedicated video memory in bytes (DXGI);
+    // null/0 = unknown or shared-only (iGPU) — formatter omits the suffix.
+    ulong? GpuAdapterMemoryBytes = null);
 
 /// <summary>One ready fixed drive's usage (SYS-6).</summary>
 public sealed record DriveUsage(string Name, double UsedPercent);
@@ -256,7 +259,7 @@ public static class GpuAdapterFormatter
 {
     private const int MaxNameLength = 48;
 
-    public static string FormatDetailLine(string? adapterName)
+    public static string FormatDetailLine(string? adapterName, ulong? dedicatedVideoMemoryBytes = null)
     {
         if (string.IsNullOrWhiteSpace(adapterName))
         {
@@ -269,7 +272,13 @@ public static class GpuAdapterFormatter
             name = name[..(MaxNameLength - 1)] + "…";
         }
 
-        return $"Видеокарта: {name}";
+        // SYS-11: dedicated memory suffix only when the driver reported a
+        // real amount — 0/null means unknown or shared-only (most iGPUs).
+        string suffix = dedicatedVideoMemoryBytes is > 0
+            ? $" · {ByteFormatter.Format(dedicatedVideoMemoryBytes.Value)}"
+            : string.Empty;
+
+        return $"Видеокарта: {name}{suffix}";
     }
 }
 

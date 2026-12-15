@@ -53,4 +53,40 @@ public class GpuAdapterFormatterTests
         Assert.Equal("Видеокарта: " + new string('Z', 47) + "…",
             GpuAdapterFormatter.FormatDetailLine(name));
     }
+
+    // SYS-11: dedicated-memory suffix.
+
+    [Fact]
+    public void KnownMemory_IsAppended()
+    {
+        ulong eightGiB = 8UL * 1024 * 1024 * 1024;
+        Assert.Equal("Видеокарта: NVIDIA GeForce RTX 3070 Ti · 8.0 GB",
+            GpuAdapterFormatter.FormatDetailLine("NVIDIA GeForce RTX 3070 Ti", eightGiB));
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData((ulong)0)]
+    public void UnknownOrSharedMemory_HasNoSuffix(ulong? bytes)
+    {
+        // 0 = shared-only iGPU / driver reported nothing: never "· 0 B".
+        Assert.Equal("Видеокарта: Intel(R) UHD Graphics 770",
+            GpuAdapterFormatter.FormatDetailLine("Intel(R) UHD Graphics 770", bytes));
+    }
+
+    [Fact]
+    public void MemorySuffix_SurvivesNameClamp()
+    {
+        ulong fourGiB = 4UL * 1024 * 1024 * 1024;
+        string longName = new('X', 60);
+        Assert.Equal("Видеокарта: " + new string('X', 47) + "… · 4.0 GB",
+            GpuAdapterFormatter.FormatDetailLine(longName, fourGiB));
+    }
+
+    [Fact]
+    public void BlankName_SuppressesMemoryToo()
+    {
+        Assert.Equal(string.Empty,
+            GpuAdapterFormatter.FormatDetailLine("  ", 8UL * 1024 * 1024 * 1024));
+    }
 }

@@ -1162,8 +1162,10 @@ public partial class MainWindow : Window
             SysGpuBar.Value = 0;
         }
 
-        // SYS-10: which adapter owns the busiest engine (hidden until resolved).
-        SysGpuAdapter.Text = GpuAdapterFormatter.FormatDetailLine(snapshot.GpuAdapterName);
+        // SYS-10/11: which adapter owns the busiest engine + its VRAM
+        // (hidden until resolved; suffix omitted when unknown/shared-only).
+        SysGpuAdapter.Text = GpuAdapterFormatter.FormatDetailLine(
+            snapshot.GpuAdapterName, snapshot.GpuAdapterMemoryBytes);
 
         SysNetwork.Text = snapshot.NetworkDownMbpsLabel > 0 || snapshot.NetworkUpMbpsLabel > 0
             ? $"↓ {snapshot.NetworkDownMbpsLabel:0.0} · ↑ {snapshot.NetworkUpMbpsLabel:0.0} Mbps"
