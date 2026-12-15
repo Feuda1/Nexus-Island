@@ -43,6 +43,11 @@ public sealed class IslandSettings
 
     public List<string> PinnedAppIds { get; set; } = new();
 
+    /// <summary>Launcher launch history (LAU-2): id + count + last-launch
+    /// stamp per app, sanitized via LauncherRecents (cap/clamp/dedup).
+    /// Separate from explicit pins — launching no longer forces a pin.</summary>
+    public List<LauncherRecent> LauncherRecentsList { get; set; } = new();
+
     /// <summary>CUST-2: sub-island pages whose nav tabs are hidden
     /// (sanitized via PageTabs.SanitizeHidden; Home/Settings never hide).</summary>
     public List<string> HiddenPageNames { get; set; } = new();
@@ -123,6 +128,7 @@ public sealed class IslandSettings
             CpuWarningThreshold = Math.Clamp(CpuWarningThreshold, 0, 100),
             GamingSessionSummaryMinutes = Math.Clamp(GamingSessionSummaryMinutes, 0, 480),
             PinnedAppIds = PinnedAppIds?.Where(p => !string.IsNullOrWhiteSpace(p)).Distinct().ToList() ?? new(),
+            LauncherRecentsList = LauncherRecents.Sanitize(LauncherRecentsList).ToList(),
             HiddenPageNames = PageTabs.SanitizeHidden(HiddenPageNames),
             DisabledIsolatedModules = DisabledIsolatedModules?.Where(p => !string.IsNullOrWhiteSpace(p)).Distinct().ToList() ?? new(),
             AiBaseUrl = SanitizedAiBaseUrl(),

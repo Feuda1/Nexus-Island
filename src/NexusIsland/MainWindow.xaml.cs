@@ -2080,7 +2080,7 @@ public partial class MainWindow : Window
     {
         LauncherResults.Children.Clear();
         var items = _launcherModule.Service.GetItems();
-        var results = LauncherSearch.Search(query, items, _settings.PinnedAppIds, maxResults: 8);
+        var results = LauncherSearch.Search(query, items, _settings.PinnedAppIds, _settings.LauncherRecentsList, DateTimeOffset.Now, maxResults: 8);
         if (results.Count == 0)
         {
             LauncherResults.Children.Add(new TextBlock
@@ -2124,10 +2124,49 @@ public partial class MainWindow : Window
             VerticalAlignment = VerticalAlignment.Center,
             Margin = new Thickness(10, 0, 0, 0),
             TextTrimming = TextTrimming.CharacterEllipsis,
-            MaxWidth = 300,
+            MaxWidth = 268,
         };
         panel.Children.Add(tile);
         panel.Children.Add(label);
+
+        // LAU-2: explicit pin toggle (pins are no longer a side effect of
+        // launching). Nested-button pattern mirrors clipboard rows.
+        bool isPinned = _settings.PinnedAppIds.Contains(item.Id);
+        var pinButton = new Button
+        {
+            Style = (Style)FindResource("IconButton"),
+            Width = 24,
+            Height = 24,
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(4, 0, 0, 0),
+            ToolTip = isPinned ? "Открепить" : "Закрепить",
+            Content = new WpfPath
+            {
+                Width = 11,
+                Height = 11,
+                Stretch = Stretch.Uniform,
+                Stroke = (Brush)FindResource(isPinned ? "AccentBrush" : "TextTertiaryBrush"),
+                StrokeThickness = 1.6,
+                Data = (Geometry)FindResource("Icon.Pin"),
+            },
+        };
+        pinButton.Click += (_, e) =>
+        {
+            e.Handled = true; // LAU-2 review: pinning must not bubble into the row's launch
+            if (_settings.PinnedAppIds.Contains(item.Id))
+            {
+                _settings.PinnedAppIds.Remove(item.Id);
+            }
+            else
+            {
+                _settings.PinnedAppIds.Insert(0, item.Id);
+                _settings.PinnedAppIds = _settings.PinnedAppIds.Take(LauncherRecents.MaxTracked).ToList();
+            }
+
+            _settingsStore.Save(_settings);
+            RefreshLauncherUi(SearchBox.Text);
+        };
+        panel.Children.Add(pinButton);
 
         var button = new Button
         {
@@ -2143,10 +2182,10 @@ public partial class MainWindow : Window
         {
             if (_launcherModule.Service.Launch(item))
             {
-                // Remember recently used at the top of the pinned list (max 5).
-                _settings.PinnedAppIds.Remove(item.Id);
-                _settings.PinnedAppIds.Insert(0, item.Id);
-                _settings.PinnedAppIds = _settings.PinnedAppIds.Take(5).ToList();
+                // LAU-2: record in launch history (separate from explicit
+                // pins — launching no longer forces an app into PinnedAppIds).
+                _settings.LauncherRecentsList = LauncherRecents.Record(
+                    _settings.LauncherRecentsList, item.Id, DateTimeOffset.Now).ToList();
                 _settingsStore.Save(_settings);
                 SetState(IslandState.Idle);
             }

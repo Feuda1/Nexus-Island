@@ -54,12 +54,102 @@ public static class LauncherSearch
         string query,
         IEnumerable<LaunchItem> items,
         IReadOnlyCollection<string>? pinnedIds,
+        int maxResults = 8) =>
+        Search(query, items, pinnedIds, recents: null, now: null, maxResults);
+
+    /// <summary>
+    /// Search with launch history (LAU-2). Empty query: pinned first, then
+    /// recents by frequency×recency score, then the rest by name — the
+    /// landing list. Non-empty query: textual score plus a small recency
+    /// bonus (capped so it cannot cross match-class boundaries for realistic name lengths), pinned
+    /// still absolute first. Without recents this is the classic ranking.
+    /// </summary>
+    public static IReadOnlyList<LaunchItem> Search(
+        string query,
+        IEnumerable<LaunchItem> items,
+        IReadOnlyCollection<string>? pinnedIds,
+        IReadOnlyList<LauncherRecent>? recents,
+        DateTimeOffset? now,
         int maxResults = 8)
     {
         pinnedIds ??= Array.Empty<string>();
-        return items
-            .Select(i => (Item: i, Score: Score(query, i.Name), Pinned: pinnedIds.Contains(i.Id)))
-            .Where(x => x.Score >= 0)
+        var byId = new Dictionary<string, LaunchItem>(StringComparer.Ordinal);
+        foreach (var item in items)
+        {
+            byId.TryAdd(item.Id, item);
+        }
+
+        if (string.IsNullOrWhiteSpace(query))
+        {
+            var result = new List<LaunchItem>(maxResults);
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            foreach (string id in pinnedIds)
+            {
+                if (result.Count >= maxResults)
+                {
+                    break; // cap applies to the pinned phase too (review fix)
+                }
+
+                if (byId.TryGetValue(id, out var pinned) && seen.Add(id))
+                {
+                    result.Add(pinned);
+                }
+            }
+
+            if (result.Count < maxResults && recents is { Count: > 0 })
+            {
+                foreach (var recent in LauncherRecents.Rank(recents, now ?? DateTimeOffset.Now))
+                {
+                    if (result.Count >= maxResults)
+                    {
+                        break;
+                    }
+
+                    if (byId.TryGetValue(recent.Id, out var item) && seen.Add(recent.Id))
+                    {
+                        result.Add(item);
+                    }
+                }
+            }
+
+            if (result.Count < maxResults)
+            {
+                foreach (var item in byId.Values
+                             .Where(i => !seen.Contains(i.Id))
+                             .OrderBy(i => i.Name, StringComparer.CurrentCultureIgnoreCase)
+                             .ThenBy(i => i.Id, StringComparer.Ordinal))
+                {
+                    if (result.Count >= maxResults)
+                    {
+                        break;
+                    }
+
+                    result.Add(item);
+                }
+            }
+
+            return result;
+        }
+
+        var recentById = new Dictionary<string, LauncherRecent>(StringComparer.Ordinal);
+        if (recents is not null)
+        {
+            foreach (var recent in LauncherRecents.Sanitize(recents))
+            {
+                recentById[recent.Id] = recent;
+            }
+        }
+
+        // Filter on the TEXTUAL score first: the recency bonus must never
+        // resurrect a non-matching item (-1 + bonus would pass a naive >= 0).
+        return byId.Values
+            .Select(i => (Item: i, TextScore: Score(query, i.Name), Pinned: pinnedIds.Contains(i.Id)))
+            .Where(x => x.TextScore >= 0)
+            .Select(x => (
+                x.Item,
+                Score: x.TextScore
+                    + (recentById.TryGetValue(x.Item.Id, out var r) ? LauncherRecents.SearchBonus(r) : 0),
+                x.Pinned))
             .OrderByDescending(x => x.Pinned)
             .ThenByDescending(x => x.Score)
             .Take(maxResults)
