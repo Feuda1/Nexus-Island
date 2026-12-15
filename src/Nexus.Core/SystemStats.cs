@@ -246,6 +246,58 @@ public static class NetworkAdapterFormatter
 /// <summary>One row of the "top processes" list (filled when available).</summary>
 public sealed record ProcessInfo(string Name, double CpuPercent, ulong WorkingSetBytes);
 
+/// <summary>
+/// Top-CPU line for the System card (SYS-9): the busiest user process by
+/// sampled CPU% ("Топ по CPU: chrome 12%"). Kernel/idle pseudo-processes
+/// are excluded (they would always win and say nothing); below
+/// <see cref="MinPercent"/> the line stays empty rather than naming a
+/// process that is doing essentially nothing. Pure picker + formatter.
+/// </summary>
+public static class TopCpuFormatter
+{
+    public const double MinPercent = 1.0;
+
+    private static readonly HashSet<string> ExcludedNames = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "idle", "system", "registry", "memory compression", "secure system", "system interrupts",
+    };
+
+    /// <summary>True for kernel pseudo-processes that must never be named
+    /// top-CPU. The monitor applies this BEFORE its argmax (SYS-9 review):
+    /// filtering only afterwards would let an excluded winner mask the
+    /// real runner-up and blank the line.</summary>
+    public static bool IsExcluded(string? name) =>
+        !string.IsNullOrWhiteSpace(name) && ExcludedNames.Contains(name.Trim());
+
+    public static ProcessInfo? PickTopCpu(IReadOnlyList<ProcessInfo>? processes)
+    {
+        if (processes is null || processes.Count == 0)
+        {
+            return null;
+        }
+
+        return processes
+            .Where(p => p is not null
+                        && !string.IsNullOrWhiteSpace(p.Name)
+                        && !IsExcluded(p.Name)
+                        && double.IsFinite(p.CpuPercent)
+                        && p.CpuPercent >= MinPercent)
+            .OrderByDescending(p => p.CpuPercent)
+            .ThenByDescending(p => p.WorkingSetBytes)
+            .ThenBy(p => p.Name, StringComparer.OrdinalIgnoreCase)
+            .FirstOrDefault();
+    }
+
+    /// <summary>Single-candidate convenience used by the shell: applies the
+    /// same exclusion/threshold rules so a raw monitor value can never
+    /// leak an excluded or sub-threshold name onto the card.</summary>
+    public static string FormatTopCpuLine(ProcessInfo? top)
+    {
+        var picked = PickTopCpu(top is null ? null : new[] { top });
+        return picked is null ? string.Empty : $"Топ по CPU: {picked.Name} {picked.CpuPercent:0}%";
+    }
+}
+
 /// <summary>Human-readable byte formatting shared by shell and tests.</summary>
 public static class ByteFormatter
 {

@@ -1190,6 +1190,8 @@ public partial class MainWindow : Window
         SysTop.Text = top.Count > 0
             ? "Топ по памяти: " + string.Join(" · ", top.Select(p => $"{p.Name} {ByteFormatter.Format(p.WorkingSetBytes)}"))
             : string.Empty;
+        // SYS-9: busiest process by sampled CPU% (empty below 1% / unknown).
+        SysCpuTop.Text = TopCpuFormatter.FormatTopCpuLine(_systemModule.Monitor.TopCpuProcess());
     }
 
     // ---------------------------------------------------------------- media

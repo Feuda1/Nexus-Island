@@ -57,6 +57,9 @@ internal sealed class SystemMonitor : IDisposable
 
     private ulong _prevIdle, _prevKernel, _prevUser;
     private bool _hasPrevCpu;
+    // SYS-9: per-process CPU-time stamps for delta sampling (pid → ticks).
+    private readonly Dictionary<int, long> _procCpuStamps = new();
+    private DateTime _procCpuStampedAt = DateTime.MinValue;
     private ulong _prevDown, _prevUp;
     private DateTime _prevNetworkAt = DateTime.UtcNow;
     private bool _hasPrevNetwork;
@@ -359,6 +362,101 @@ internal sealed class SystemMonitor : IDisposable
                 _gpuPdh = null; // reopen on a later sample window
             }
 
+            return null;
+        }
+    }
+
+    private ProcessInfo? _lastTopCpu;
+    private static readonly TimeSpan TopCpuMinInterval = TimeSpan.FromSeconds(2);
+
+    /// <summary>
+    /// Busiest process by CPU% over the last sampling window (SYS-9):
+    /// per-pid TotalProcessorTime deltas / (wall × cores) — Task-Manager
+    /// convention (100% = the whole machine). First call only stamps the
+    /// baseline and returns null; calls inside the window return the
+    /// cached winner. UI-thread only (called from the render tick), so the
+    /// stamp dictionary needs no lock. Best-effort: any failure → null.
+    /// </summary>
+    public ProcessInfo? TopCpuProcess()
+    {
+        try
+        {
+            DateTime now = DateTime.UtcNow;
+            if (_procCpuStampedAt != DateTime.MinValue && now - _procCpuStampedAt < TopCpuMinInterval)
+            {
+                return _lastTopCpu;
+            }
+
+            double elapsedTicks = (now - _procCpuStampedAt).Ticks;
+            bool haveBaseline = _procCpuStamps.Count > 0 && elapsedTicks > 0;
+            var nextStamps = new Dictionary<int, long>();
+            ProcessInfo? best = null;
+            foreach (var p in Process.GetProcesses())
+            {
+                try
+                {
+                    int pid = p.Id;
+                    long ticks = p.TotalProcessorTime.Ticks;
+                    nextStamps[pid] = ticks; // stamp FIRST: a later name/ws failure must not lose the baseline
+                    if (!haveBaseline || !_procCpuStamps.TryGetValue(pid, out long prev))
+                    {
+                        continue;
+                    }
+
+                    double pct = (ticks - prev) / elapsedTicks / Environment.ProcessorCount * 100.0;
+                    if (pct < 0)
+                    {
+                        pct = 0; // counter reset / pid reuse guard
+                    }
+
+                    if (best is not null && pct < best.CpuPercent)
+                    {
+                        continue; // cannot win or tie — skip the pricier reads
+                    }
+
+                    string name;
+                    ulong ws;
+                    try
+                    {
+                        name = p.ProcessName;
+                        if (TopCpuFormatter.IsExcluded(name))
+                        {
+                            continue; // excluded BEFORE argmax (review): never mask the runner-up
+                        }
+
+                        ws = (ulong)Math.Max(0, p.WorkingSet64);
+                    }
+                    catch
+                    {
+                        continue; // stamped above; just not a candidate this window
+                    }
+
+                    // Lexicographic (pct, ws, name) — same tie-break as the Core picker.
+                    if (best is null
+                        || pct > best.CpuPercent
+                        || (pct == best.CpuPercent && ws > best.WorkingSetBytes)
+                        || (pct == best.CpuPercent && ws == best.WorkingSetBytes
+                            && string.Compare(name, best.Name, StringComparison.OrdinalIgnoreCase) < 0))
+                    {
+                        best = new ProcessInfo(name, pct, ws);
+                    }
+                }
+                catch { /* process exited mid-enumeration */ }
+                finally { p.Dispose(); }
+            }
+
+            _procCpuStamps.Clear();
+            foreach (var (pid, ticks) in nextStamps)
+            {
+                _procCpuStamps[pid] = ticks;
+            }
+
+            _procCpuStampedAt = now;
+            _lastTopCpu = best;
+            return best;
+        }
+        catch
+        {
             return null;
         }
     }
