@@ -18,7 +18,10 @@ internal sealed class MediaService : IDisposable
         string Artist,
         byte[]? AlbumArtPng,
         TimeSpan Position,
-        TimeSpan Duration);
+        TimeSpan Duration,
+        // MED-3: session owner app id (SourceAppUserModelId), formatted by
+        // the shell via the Core sanitizer. Empty when unknown.
+        string SourceAppId = "");
 
     private GlobalSystemMediaTransportControlsSessionManager? _manager;
     private GlobalSystemMediaTransportControlsSession? _session;
@@ -95,7 +98,8 @@ internal sealed class MediaService : IDisposable
                 Artist: props?.Artist ?? string.Empty,
                 AlbumArtPng: art,
                 Position: position,
-                Duration: duration);
+                Duration: duration,
+                SourceAppId: _session.SourceAppUserModelId ?? string.Empty);
         }
         catch
         {

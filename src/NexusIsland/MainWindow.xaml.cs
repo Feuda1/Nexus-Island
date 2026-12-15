@@ -1167,7 +1167,15 @@ public partial class MainWindow : Window
         }
 
         MediaTitle.Text = media.Title;
-        MediaArtist.Text = media.Artist;
+        // MED-3: show the session's source app next to the artist
+        // ("Artist · Spotify"); source alone when the track has no artist.
+        string sourceApp = ForegroundLabel.FormatSourceApp(media.SourceAppId);
+        MediaArtist.Text = (media.Artist.Trim(), sourceApp) switch
+        {
+            (var a, var s) when a.Length > 0 && s.Length > 0 => $"{a} · {s}",
+            (var a, _) when a.Length > 0 => a,
+            (_, var s) => s,
+        };
         IdleMediaText.Text = string.IsNullOrWhiteSpace(media.Artist) ? media.Title : $"{media.Title} — {media.Artist}";
 
         double total = media.Duration.TotalSeconds;

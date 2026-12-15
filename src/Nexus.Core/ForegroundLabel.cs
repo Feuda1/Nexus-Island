@@ -84,6 +84,38 @@ public static class ForegroundLabel
     }
 
     /// <summary>
+    /// Display name for a media session's source app (MED-3): SMTC reports
+    /// an AppUserModelId (often a packaged-app id like
+    /// "Microsoft.ZuneMusic_8wekyb3d8bbwe!App" or a plain process name);
+    /// take the human part before "!" and run it through the same friendly
+    /// map + sanitizer as the foreground label. No window titles involved.
+    /// </summary>
+    public static string FormatSourceApp(string? appUserModelId)
+    {
+        if (string.IsNullOrWhiteSpace(appUserModelId))
+        {
+            return string.Empty;
+        }
+
+        string head = appUserModelId.Trim().Split('!')[0];
+        // Packaged AUMIDs look like "Publisher.AppName_<publisher-hash>":
+        // drop the publisher prefix and the hash suffix to reach the app
+        // name ("Microsoft.ZuneMusic_8wekyb3d8bbwe" → "ZuneMusic").
+        int firstDot = head.IndexOf('.');
+        if (firstDot >= 0 && head.IndexOf('_', firstDot) > firstDot)
+        {
+            head = head[(firstDot + 1)..];
+            int underscore = head.IndexOf('_');
+            if (underscore >= 0)
+            {
+                head = head[..underscore];
+            }
+        }
+
+        return Format(head);
+    }
+
+    /// <summary>
     /// Compact Russian session length for the gaming label (GAM-2):
     /// under a minute → "" (the caller shows the bare label), then
     /// "N минута/минуты/минут", and from an hour up "H час… M минута…"

@@ -103,4 +103,22 @@ public class ForegroundLabelTests
         Assert.Equal("1 минута", ForegroundLabel.FormatDuration(TimeSpan.FromSeconds(119)));
         Assert.Equal("59 минут", ForegroundLabel.FormatDuration(TimeSpan.FromSeconds(59 * 60 + 59)));
     }
+
+    [Theory]
+    [InlineData(null, "")]
+    [InlineData("", "")]
+    [InlineData("   ", "")]
+    [InlineData("Spotify", "Spotify")]
+    [InlineData("Spotify.exe", "Spotify")]
+    [InlineData("chrome", "Chrome")]
+    [InlineData("MSEdge", "Edge")]
+    [InlineData("Microsoft.ZuneMusic_8wekyb3d8bbwe!App", "ZuneMusic")]
+    [InlineData("Microsoft.ZuneMusic_8wekyb3d8bbwe", "ZuneMusic")]
+    [InlineData("com.spotify.music", "com.spotify.music")]
+    [InlineData("MyApp_hash", "MyApp_hash")]
+    [InlineData("Discord", "Discord")]
+    public void SourceApp_IsFormattedForDisplay(string? input, string expected)
+    {
+        Assert.Equal(expected, ForegroundLabel.FormatSourceApp(input));
+    }
 }
