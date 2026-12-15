@@ -339,6 +339,30 @@ public class SettingsTests
         Assert.Equal(0, settings.MonitorIndex);
     }
 
+    // WRK-3: lifetime pomodoro counters survive sanitize within sane caps;
+    // corrupt/hand-edited values clamp instead of leaking through.
+    [Theory]
+    [InlineData(-1, 0)]
+    [InlineData(0, 0)]
+    [InlineData(7, 7)]
+    [InlineData(int.MaxValue, PomodoroStats.MaxSessions)]
+    public void Sanitized_ClampsPomodoroTotalWorkSessions(int input, int expected)
+    {
+        var settings = new IslandSettings { PomodoroTotalWorkSessions = input }.Sanitized();
+        Assert.Equal(expected, settings.PomodoroTotalWorkSessions);
+    }
+
+    [Theory]
+    [InlineData(-100, 0)]
+    [InlineData(0, 0)]
+    [InlineData(125, 125)]
+    [InlineData(int.MaxValue, PomodoroStats.MaxFocusMinutes)]
+    public void Sanitized_ClampsPomodoroTotalFocusMinutes(int input, int expected)
+    {
+        var settings = new IslandSettings { PomodoroTotalFocusMinutes = input }.Sanitized();
+        Assert.Equal(expected, settings.PomodoroTotalFocusMinutes);
+    }
+
     [Theory]
     [InlineData(-1, 0)]
     [InlineData(0, 0)]

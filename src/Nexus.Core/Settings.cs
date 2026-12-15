@@ -76,6 +76,12 @@ public sealed class IslandSettings
     public int PomodoroShortBreakMinutes { get; set; } = 5;
     public int PomodoroLongBreakMinutes { get; set; } = 15;
 
+    /// <summary>Lifetime completed work sessions (WRK-3); clamped on sanitize.</summary>
+    public int PomodoroTotalWorkSessions { get; set; }
+
+    /// <summary>Lifetime focus minutes from completed work sessions (WRK-3).</summary>
+    public int PomodoroTotalFocusMinutes { get; set; }
+
     /// <summary>Accent color preset id (CUST-1); unknown ids sanitize to the default.</summary>
     public string AccentPresetId { get; set; } = AccentPresets.DefaultId;
 
@@ -120,6 +126,8 @@ public sealed class IslandSettings
             PomodoroWorkMinutes = Math.Clamp(PomodoroWorkMinutes, 1, 240),
             PomodoroShortBreakMinutes = Math.Clamp(PomodoroShortBreakMinutes, 1, 240),
             PomodoroLongBreakMinutes = Math.Clamp(PomodoroLongBreakMinutes, 1, 240),
+            PomodoroTotalWorkSessions = PomodoroStats.ClampSessions(PomodoroTotalWorkSessions),
+            PomodoroTotalFocusMinutes = PomodoroStats.ClampMinutes(PomodoroTotalFocusMinutes),
             DndScheduleEnabled = DndScheduleEnabled,
             DndStartMinutes = Math.Clamp(DndStartMinutes, 0, DndSchedule.MinutesPerDay - 1),
             DndEndMinutes = Math.Clamp(DndEndMinutes, 0, DndSchedule.MinutesPerDay - 1),

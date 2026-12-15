@@ -82,6 +82,7 @@ public partial class MainWindow : Window
     private readonly DispatcherTimer _fullscreenTimer = new() { Interval = TimeSpan.FromSeconds(2) };
     private readonly DispatcherTimer _pomoTimer = new() { Interval = TimeSpan.FromMilliseconds(250) };
     private PomodoroTimer _pomodoro = null!; // created from settings in ctor (WRK-2)
+    private PomodoroStats _pomodoroStats = null!; // created from settings in ctor (WRK-3)
     private DateTimeOffset _pomoLastTick = DateTimeOffset.Now;
 
     /// <summary>Raised so the tray menu checkboxes can mirror island state.</summary>
@@ -114,6 +115,7 @@ public partial class MainWindow : Window
         _pomoTimer.Tick += OnPomoTick;
         _pomodoro = CreatePomodoroFromSettings();
         _pomodoro.PhaseCompleted += NotifyPomoPhaseCompleted;
+        _pomodoroStats = new PomodoroStats(_settings.PomodoroTotalWorkSessions, _settings.PomodoroTotalFocusMinutes);
         _clipboardTimer.Tick += OnClipboardTick;
         _clipboardTimer.Interval = TimeSpan.FromMilliseconds(900);
         _imageClipboardTimer.Tick += OnImageClipboardTick;
@@ -680,6 +682,17 @@ public partial class MainWindow : Window
 
     private void NotifyPomoPhaseCompleted(PomodoroPhase finished)
     {
+        // WRK-3: only a naturally completed work phase is recorded —
+        // Skip() never raises PhaseCompleted, and breaks don't add focus.
+        if (finished == PomodoroPhase.Work)
+        {
+            _pomodoroStats.RecordCompletedWorkSession(_pomodoro.WorkDuration);
+            _settings.PomodoroTotalWorkSessions = _pomodoroStats.TotalWorkSessions;
+            _settings.PomodoroTotalFocusMinutes = _pomodoroStats.TotalFocusMinutes;
+            SaveSettings();
+            RefreshPomoUi();
+        }
+
         string text = finished == PomodoroPhase.Work
             ? "Рабочая сессия завершена — перерыв."
             : "Перерыв окончен — за работу.";
@@ -769,6 +782,10 @@ public partial class MainWindow : Window
         PomoTime.Text = $"{(int)remaining.TotalMinutes}:{remaining.Seconds:00}";
         PomoProgress.Value = _pomodoro.PhaseProgress * 100;
         PomoStatus.Text = $"Сессии: {_pomodoro.CompletedWorkSessions} · {(int)_pomodoro.WorkDuration.TotalMinutes} мин работа / {(int)_pomodoro.ShortBreakDuration.TotalMinutes} мин перерыв";
+        // WRK-3: all-time line (hidden until the first recorded session).
+        string totalLine = _pomodoroStats.FormatSummaryLine();
+        PomoTotal.Text = totalLine;
+        PomoTotal.Visibility = totalLine.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
         PomoStartButton.Content = _pomodoro.IsRunning ? "Пауза" : "Старт";
     }
 
