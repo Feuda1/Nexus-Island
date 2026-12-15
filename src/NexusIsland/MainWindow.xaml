@@ -424,7 +424,16 @@
                         <!-- Notifications -->
                         <Border x:Name="NotificationsCard" Style="{StaticResource SectionCard}" Visibility="Collapsed">
                             <StackPanel>
-                                <TextBlock Text="Уведомления" Style="{StaticResource Text.Caption}" FontWeight="SemiBold" />
+                                <Grid>
+                                    <TextBlock Text="Уведомления" Style="{StaticResource Text.Caption}" FontWeight="SemiBold"
+                                               VerticalAlignment="Center" />
+                                    <Button x:Name="NotificationsClearButton" HorizontalAlignment="Right" Style="{StaticResource IconButton}"
+                                            ToolTip="Очистить все уведомления" Click="ClearNotifications_Click">
+                                        <Path Width="13" Height="13" Stretch="Uniform"
+                                              Stroke="{DynamicResource TextSecondaryBrush}" StrokeThickness="1.6"
+                                              Data="{StaticResource Icon.Trash}" />
+                                    </Button>
+                                </Grid>
                                 <StackPanel x:Name="NotificationList" Margin="0,6,0,0" />
                                 <TextBlock x:Name="NotificationEmpty" Style="{StaticResource Text.Secondary}"
                                            Text="Нет уведомлений." />

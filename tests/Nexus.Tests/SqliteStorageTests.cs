@@ -110,6 +110,25 @@ public sealed class SqliteStorageTests : IDisposable
     }
 
     [Fact]
+    public void Notifications_Clear_RemovesAllPersisted()
+    {
+        var storage = NewStorage();
+        var now = DateTimeOffset.Now;
+        Assert.True(storage.AppendNotification(new IslandNotification("A", "a", NotificationPriority.Low, now)));
+        Assert.True(storage.AppendNotification(new IslandNotification("B", "b", NotificationPriority.High, now)));
+        Assert.Equal(2, storage.LoadNotifications().Count);
+
+        Assert.True(storage.ClearNotifications());
+        Assert.Empty(storage.LoadNotifications());
+
+        // Clearing again is a no-op success; new appends still work afterwards.
+        Assert.True(storage.ClearNotifications());
+        Assert.True(storage.AppendNotification(new IslandNotification("C", "c", NotificationPriority.Normal, now)));
+        var item = Assert.Single(storage.LoadNotifications());
+        Assert.Equal("C", item.Title);
+    }
+
+    [Fact]
     public void AiConversation_RoundtripChronologicalAndClear()
     {
         var storage = NewStorage();

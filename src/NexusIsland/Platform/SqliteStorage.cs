@@ -455,6 +455,25 @@ internal sealed class SqliteStorage
         }
     }
 
+    /// <summary>Deletes every persisted notification (NOTIF-2). Returns true only when committed.</summary>
+    public bool ClearNotifications()
+    {
+        if (!EnsureCreated()) return false;
+        try
+        {
+            using var connection = Open();
+            using var cmd = connection.CreateCommand();
+            cmd.CommandText = "DELETE FROM notifications";
+            cmd.ExecuteNonQuery();
+            return true;
+        }
+        catch (Exception ex)
+        {
+            FileLogger.Write($"sqlite notifications clear failed: {ex.Message}");
+            return false;
+        }
+    }
+
     // ---------------------------------------------------------------- AI dialog (AI-3)
 
     /// <summary>Loads the most recent dialog rows in chronological order (oldest first).</summary>

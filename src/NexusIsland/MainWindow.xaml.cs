@@ -2041,10 +2041,31 @@ public partial class MainWindow : Window
         });
     }
 
+    /// <summary>Clears the notification center (NOTIF-2): DB first, memory only
+    /// on committed success. On failure the in-memory list is left untouched —
+    /// it already matches the DB for persisted items, and a reload could not
+    /// distinguish "DB empty" from "DB unreachable" anyway (review fix).</summary>
+    private void ClearNotifications_Click(object sender, RoutedEventArgs e)
+    {
+        if (!Db.ClearNotifications())
+        {
+            FileLogger.Write("notifications clear failed; list left unchanged");
+            RefreshNotificationUi();
+            NotificationEmpty.Text = "Не удалось очистить (см. лог).";
+            NotificationEmpty.Visibility = Visibility.Visible;
+            return;
+        }
+
+        _notificationsModule.Items.Clear();
+        RefreshNotificationUi();
+    }
+
     private void RefreshNotificationUi()
     {
         NotificationList.Children.Clear();
+        NotificationsClearButton.IsEnabled = _notificationsModule.Items.Count > 0;
         var items = _notificationsModule.Items;
+        NotificationEmpty.Text = "Нет уведомлений.";
         NotificationEmpty.Visibility = items.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         foreach (var item in items.Take(5))
         {
