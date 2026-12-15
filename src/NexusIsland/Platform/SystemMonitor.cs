@@ -70,6 +70,13 @@ internal sealed class SystemMonitor : IDisposable
     private long _gpuSampleCount;
     private long _gpuLastOpenAttempt = long.MinValue / 2;
     private long _gpuOpenedAtSample;
+    // SYS-10: LUID key ("HIGH,LOW" hex) → DXGI adapter description. Built
+    // lazily on the first miss and rebuilt on later misses (throttled to
+    // every ~60 samples); a same-LUID description change (driver update
+    // while running) stays stale until restart — self-heals for any
+    // genuinely new adapter via the miss path.
+    private Dictionary<string, string> _gpuAdapterNames = new();
+    private long _gpuNamesLastAttempt = long.MinValue / 2;
 
     public SystemSnapshot Sample()
     {
@@ -78,13 +85,14 @@ internal sealed class SystemMonitor : IDisposable
         var (driveName, drivePct) = SampleDrive();
         var (batteryPct, batteryState, batteryOnAc, batteryCharging) = SampleBattery();
         var (down, up) = SampleNetwork();
+        var (gpuPercent, gpuAdapterName) = SampleGpu();
 
         return new SystemSnapshot(
             CpuPercent: cpu,
             MemoryPercent: memPct,
             MemoryUsedBytes: used,
             MemoryTotalBytes: total,
-            GpuPercent: SampleGpu(),
+            GpuPercent: gpuPercent,
             PrimaryDriveName: driveName,
             PrimaryDriveUsedPercent: drivePct,
             BatteryPercent: batteryPct,
@@ -99,7 +107,9 @@ internal sealed class SystemMonitor : IDisposable
             // the NET-1 probe inside SampleNetwork above); null pre-probe.
             NetworkAdapterName: _networkInstance,
             BatteryOnAcPower: batteryOnAc,
-            BatteryIsCharging: batteryCharging);
+            BatteryIsCharging: batteryCharging,
+            // SYS-10: adapter owning the busiest engine (DXGI name by LUID).
+            GpuAdapterName: gpuAdapterName);
     }
 
     private double SampleCpu()
@@ -319,13 +329,15 @@ internal sealed class SystemMonitor : IDisposable
         }
     }
 
-    private double? SampleGpu()
+    private (double? Percent, string? AdapterName) SampleGpu()
     {
         // SYS-2: PDH "GPU Engine(*) Utilization Percentage". Max across engine
         // instances approximates "time any engine was busy". Never fabricated:
         // unavailable/invalid PDH data => null, UI shows "—".
         // Open failures are often transient (counters not ready at boot), so
         // retry opening every ~30 samples instead of latching off forever.
+        // SYS-10: also returns the winning engine's adapter name (DXGI by
+        // LUID); unresolved names return null, never a guess.
         try
         {
             lock (_counterGate)
@@ -350,7 +362,14 @@ internal sealed class SystemMonitor : IDisposable
                     }
                 }
 
-                return _gpuPdh?.SampleMaxPercent();
+                var (percent, luidKey) = _gpuPdh?.SampleMaxPercent() ?? (null, null);
+                string? adapterName = null;
+                if (luidKey is not null)
+                {
+                    adapterName = ResolveGpuAdapterNameLocked(luidKey);
+                }
+
+                return (percent, adapterName);
             }
         }
         catch (Exception ex)
@@ -362,8 +381,30 @@ internal sealed class SystemMonitor : IDisposable
                 _gpuPdh = null; // reopen on a later sample window
             }
 
+            return (null, null);
+        }
+    }
+
+    /// <summary>
+    /// SYS-10: name lookup by LUID key. Caller holds _counterGate. The DXGI
+    /// map is rebuilt lazily (first miss) and retried at most every ~60
+    /// samples, so a transient DXGI failure cannot stampede CreateDXGI calls.
+    /// </summary>
+    private string? ResolveGpuAdapterNameLocked(string luidKey)
+    {
+        if (_gpuAdapterNames.TryGetValue(luidKey, out string? name))
+        {
+            return name;
+        }
+
+        if (_gpuSampleCount - _gpuNamesLastAttempt < 60)
+        {
             return null;
         }
+
+        _gpuNamesLastAttempt = _gpuSampleCount;
+        _gpuAdapterNames = DxgiAdapters.TryGetAdapterNames();
+        return _gpuAdapterNames.TryGetValue(luidKey, out string? rebuilt) ? rebuilt : null;
     }
 
     private ProcessInfo? _lastTopCpu;
@@ -533,11 +574,16 @@ internal sealed class GpuPdh : IDisposable
 
     private IntPtr _query;
     private readonly List<IntPtr> _counters = new();
+    // SYS-10: normalized LUID key per counter ("HIGH,LOW" hex), parallel to
+    // _counters (same index); null entries = instance without a parseable
+    // luid_ segment — such counters still count toward the max percent.
+    private readonly List<string?> _luidKeys = new();
 
-    private GpuPdh(IntPtr query, List<IntPtr> counters)
+    private GpuPdh(IntPtr query, List<IntPtr> counters, List<string?> luidKeys)
     {
         _query = query;
         _counters = counters;
+        _luidKeys = luidKeys;
     }
 
     /// <returns>null when PDH/GPU counters are unavailable (caller then stays "—").</returns>
@@ -561,11 +607,13 @@ internal sealed class GpuPdh : IDisposable
             }
 
             var counters = new List<IntPtr>();
+            var luidKeys = new List<string?>();
             foreach (string path in paths)
             {
                 if (PdhAddEnglishCounterW(query, path, IntPtr.Zero, out var counter) == 0 && counter != IntPtr.Zero)
                 {
                     counters.Add(counter);
+                    luidKeys.Add(ExtractLuidKey(path));
                 }
             }
 
@@ -574,7 +622,7 @@ internal sealed class GpuPdh : IDisposable
                 return null; // finally closes the query
             }
 
-            var result = new GpuPdh(query, counters);
+            var result = new GpuPdh(query, counters, luidKeys);
             handedOff = true;
             return result;
         }
@@ -642,8 +690,85 @@ internal sealed class GpuPdh : IDisposable
     /// <summary>Consecutive PdhCollectQueryData failures (caller reopens at >= 3).</summary>
     public int ConsecutiveCollectFailures { get; private set; }
 
-    /// <returns>Max utilization across engines, or null when data is not yet valid.</returns>
-    public double? SampleMaxPercent()
+    /// <summary>
+    /// SYS-10: instance path "…(pid_N_luid_0xHIGH_0xLOW_phys_…)…" → normalized
+    /// key "HIGH,LOW" (the same pair DXGI exposes as AdapterLuid). The PDH
+    /// segment order is High first; any shape change yields null instead of
+    /// a wrong key — the caller then simply cannot name the adapter.
+    /// </summary>
+    internal static string? ExtractLuidKey(string? instancePath)
+    {
+        if (string.IsNullOrEmpty(instancePath))
+        {
+            return null;
+        }
+
+        int marker = instancePath.IndexOf("luid_0x", StringComparison.OrdinalIgnoreCase);
+        if (marker < 0)
+        {
+            return null;
+        }
+
+        int firstStart = marker + "luid_0x".Length;
+        int firstEnd = instancePath.IndexOf('_', firstStart);
+        if (firstEnd < 0 || !TryParseHexUnsigned(instancePath.AsSpan(firstStart, firstEnd - firstStart), out uint high))
+        {
+            return null;
+        }
+
+        int secondStart = firstEnd + 1;
+        if (secondStart + 2 > instancePath.Length
+            || instancePath[secondStart] != '0'
+            || (instancePath[secondStart + 1] != 'x' && instancePath[secondStart + 1] != 'X'))
+        {
+            return null;
+        }
+
+        int secondEnd = instancePath.IndexOf('_', secondStart + 2);
+        if (secondEnd < 0
+            || !TryParseHexUnsigned(instancePath.AsSpan(secondStart + 2, secondEnd - (secondStart + 2)), out uint low))
+        {
+            return null;
+        }
+
+        return $"{high:X8},{low:X8}";
+    }
+
+    private static bool TryParseHexUnsigned(ReadOnlySpan<char> hex, out uint value)
+    {
+        value = 0;
+        if (hex.Length == 0 || hex.Length > 8)
+        {
+            return false;
+        }
+
+        foreach (char c in hex)
+        {
+            int digit = c switch
+            {
+                >= '0' and <= '9' => c - '0',
+                >= 'a' and <= 'f' => c - 'a' + 10,
+                >= 'A' and <= 'F' => c - 'A' + 10,
+                _ => -1,
+            };
+            if (digit < 0)
+            {
+                return false;
+            }
+
+            value = (value << 4) | (uint)digit;
+        }
+
+        return true;
+    }
+
+    /// <summary>
+    /// Max utilization across engines plus the LUID key of the winning
+    /// counter (SYS-10; null when the winner carries no parseable luid_ or
+    /// no data is valid yet). Ties keep the first counter — stable and
+    /// good enough for naming the busiest adapter.
+    /// </summary>
+    public (double? Percent, string? LuidKey) SampleMaxPercent()
     {
         uint collectStatus = PdhCollectQueryData(_query);
         if (collectStatus != 0)
@@ -654,24 +779,30 @@ internal sealed class GpuPdh : IDisposable
                 FileLogger.Write($"gpu pdh: collect failed status=0x{collectStatus:X8} (streak {ConsecutiveCollectFailures})");
             }
 
-            return null;
+            return (null, null);
         }
 
         ConsecutiveCollectFailures = 0;
 
         double max = 0;
+        string? winningLuid = null;
         bool any = false;
-        foreach (var counter in _counters)
+        for (int i = 0; i < _counters.Count; i++)
         {
-            uint status = PdhGetFormattedCounterValue(counter, PDH_FMT_DOUBLE, out _, out var value);
+            uint status = PdhGetFormattedCounterValue(_counters[i], PDH_FMT_DOUBLE, out _, out var value);
             if (status == 0 && value.CStatus == PDH_CSTATUS_VALID_DATA && double.IsFinite(value.DoubleValue))
             {
-                max = Math.Max(max, value.DoubleValue);
+                if (!any || value.DoubleValue > max)
+                {
+                    max = value.DoubleValue;
+                    winningLuid = _luidKeys[i];
+                }
+
                 any = true;
             }
         }
 
-        return any ? Math.Clamp(max, 0, 100) : null;
+        return any ? (Math.Clamp(max, 0, 100), winningLuid) : (null, null);
     }
 
     public void Dispose()
@@ -683,5 +814,142 @@ internal sealed class GpuPdh : IDisposable
         }
 
         _counters.Clear();
+        _luidKeys.Clear();
+    }
+}
+
+/// <summary>
+/// SYS-10: DXGI adapter enumeration via raw vtable slot calls (factory
+/// EnumAdapters = slot 7, adapter GetDesc = slot 8 — verified live against
+/// the SDK 10.0.26100 headers; RCW interfaces are avoided so the slots stay
+/// explicit). Returns LUID key ("HIGH,LOW" hex, same normalization as
+/// <see cref="GpuPdh.ExtractLuidKey"/>) → adapter description. Any failure
+/// yields an empty map: names are never guessed. All COM pointers released.
+/// </summary>
+internal static class DxgiAdapters
+{
+    private const int DXGI_ERROR_NOT_FOUND = unchecked((int)0x887A0002);
+
+    private static readonly Guid Factory1Iid = new("770aae78-f26f-4dba-a829-253c83d1b387");
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct DXGI_ADAPTER_DESC
+    {
+        // dxgi.h: WCHAR Description[128] + 4×UINT + 3×SIZE_T + LUID + UINT.
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)]
+        public string Description;
+        public uint VendorId;
+        public uint DeviceId;
+        public uint SubSysId;
+        public uint Revision;
+        public UIntPtr DedicatedVideoMemory;
+        public UIntPtr DedicatedSystemMemory;
+        public UIntPtr SharedSystemMemory;
+        public uint AdapterLuidLow;
+        public int AdapterLuidHigh;
+        public uint Flags;
+    }
+
+    // By-value Guid: a readonly static field cannot be passed by ref (CS0199);
+    // the 16-byte copy is irrelevant for a one-shot enum.
+    [DllImport("dxgi.dll")]
+    private static extern int CreateDXGIFactory1(Guid riid, out IntPtr ppFactory);
+
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)]
+    private delegate int EnumAdaptersDelegate(IntPtr self, uint adapter, out IntPtr ppAdapter);
+
+    // Raw IntPtr buffer: an "out struct" marshaled parameter would land in
+    // a stub-owned temp, never in the caller's buffer (probe-verified).
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)]
+    private delegate int GetDescDelegate(IntPtr self, IntPtr desc);
+
+    public static Dictionary<string, string> TryGetAdapterNames()
+    {
+        var names = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        IntPtr factory = IntPtr.Zero;
+        try
+        {
+            int hr = CreateDXGIFactory1(Factory1Iid, out factory);
+            if (hr != 0 || factory == IntPtr.Zero)
+            {
+                FileLogger.Write($"dxgi: CreateDXGIFactory1 failed hr=0x{hr:X8}");
+                return names;
+            }
+
+            var enumAdapters = Slot<EnumAdaptersDelegate>(factory, 7);
+            int descSize = Marshal.SizeOf<DXGI_ADAPTER_DESC>();
+            for (uint i = 0; ; i++)
+            {
+                int enumHr = enumAdapters(factory, i, out IntPtr adapter);
+                if (enumHr == DXGI_ERROR_NOT_FOUND)
+                {
+                    break;
+                }
+
+                if (enumHr != 0 || adapter == IntPtr.Zero)
+                {
+                    // Defensive: a non-conforming driver could hand back a
+                    // pointer with a failure HRESULT — release before break.
+                    if (adapter != IntPtr.Zero)
+                    {
+                        Marshal.Release(adapter);
+                    }
+
+                    FileLogger.Write($"dxgi: EnumAdapters({i}) failed hr=0x{enumHr:X8}");
+                    break;
+                }
+
+                try
+                {
+                    var getDesc = Slot<GetDescDelegate>(adapter, 8);
+                    IntPtr buffer = Marshal.AllocHGlobal(descSize);
+                    try
+                    {
+                        // Zero-filled: a partial fill must not leak stale text.
+                        Marshal.Copy(new byte[descSize], 0, buffer, descSize);
+                        int descHr = getDesc(adapter, buffer);
+                        if (descHr == 0)
+                        {
+                            var desc = Marshal.PtrToStructure<DXGI_ADAPTER_DESC>(buffer);
+                            string? text = desc.Description?.Trim();
+                            if (!string.IsNullOrEmpty(text))
+                            {
+                                string key = $"{unchecked((uint)desc.AdapterLuidHigh):X8},{desc.AdapterLuidLow:X8}";
+                                names[key] = text;
+                            }
+                        }
+                    }
+                    finally
+                    {
+                        Marshal.FreeHGlobal(buffer);
+                    }
+                }
+                finally
+                {
+                    Marshal.Release(adapter);
+                }
+            }
+
+            return names;
+        }
+        catch (Exception ex)
+        {
+            FileLogger.Write($"dxgi enumerate failed: {ex.Message}");
+            return names;
+        }
+        finally
+        {
+            if (factory != IntPtr.Zero)
+            {
+                Marshal.Release(factory);
+            }
+        }
+    }
+
+    private static TDelegate Slot<TDelegate>(IntPtr comObject, int index) where TDelegate : Delegate
+    {
+        IntPtr vtbl = Marshal.ReadIntPtr(comObject);
+        IntPtr fn = Marshal.ReadIntPtr(vtbl, index * IntPtr.Size);
+        return (TDelegate)(object)Marshal.GetDelegateForFunctionPointer(fn, typeof(TDelegate));
     }
 }

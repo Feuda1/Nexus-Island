@@ -85,7 +85,10 @@ public sealed record SystemSnapshot(
     // SYS-8: AC/charging facts for the battery stage suffix; both false
     // when power state is unknown.
     bool BatteryOnAcPower = false,
-    bool BatteryIsCharging = false);
+    bool BatteryIsCharging = false,
+    // SYS-10: friendly name of the adapter owning the busiest GPU engine
+    // (DXGI description matched by LUID); null until resolved.
+    string? GpuAdapterName = null);
 
 /// <summary>One ready fixed drive's usage (SYS-6).</summary>
 public sealed record DriveUsage(string Name, double UsedPercent);
@@ -240,6 +243,33 @@ public static class NetworkAdapterFormatter
         }
 
         return $"Адаптер: {name}";
+    }
+}
+
+/// <summary>
+/// SYS-10: detail-line formatter for the GPU adapter name that owns the
+/// busiest engine (resolved via DXGI by LUID in the shell). Mirrors
+/// <see cref="NetworkAdapterFormatter"/>: "Видеокарта: {name}", clamped so
+/// a verbose driver string cannot stretch the card.
+/// </summary>
+public static class GpuAdapterFormatter
+{
+    private const int MaxNameLength = 48;
+
+    public static string FormatDetailLine(string? adapterName)
+    {
+        if (string.IsNullOrWhiteSpace(adapterName))
+        {
+            return string.Empty;
+        }
+
+        string name = adapterName.Trim();
+        if (name.Length > MaxNameLength)
+        {
+            name = name[..(MaxNameLength - 1)] + "…";
+        }
+
+        return $"Видеокарта: {name}";
     }
 }
 

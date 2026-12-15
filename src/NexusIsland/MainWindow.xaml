@@ -224,6 +224,7 @@
                                         <TextBlock x:Name="SysGpu" Style="{StaticResource Text.Metric}" FontSize="17" Text="—" />
                                         <ProgressBar x:Name="SysGpuBar" Height="4" Minimum="0" Maximum="100" Margin="0,4,0,0"
                                                      Foreground="{DynamicResource AccentBrush}" Background="{DynamicResource TrackBgBrush}" BorderThickness="0" />
+                                        <TextBlock x:Name="SysGpuAdapter" Style="{StaticResource Text.Secondary}" TextWrapping="Wrap" Text="" />
                                     </StackPanel>
                                     <StackPanel Grid.Column="1">
                                         <TextBlock Text="Память" Style="{StaticResource Text.Caption}" />
@@ -233,7 +234,7 @@
                                                      Foreground="{DynamicResource AccentBrush}" Background="{DynamicResource TrackBgBrush}" BorderThickness="0" />
                                         <TextBlock Text="Сеть ↓ / ↑" Style="{StaticResource Text.Caption}" />
                                         <TextBlock x:Name="SysNetwork" Style="{StaticResource Text.Metric}" FontSize="13" Text="—" />
-                                        <TextBlock x:Name="SysNetworkAdapter" Style="{StaticResource Text.Secondary}" Text="" />
+                                        <TextBlock x:Name="SysNetworkAdapter" Style="{StaticResource Text.Secondary}" TextWrapping="Wrap" Text="" />
                                         <TextBlock x:Name="SysBattery" Style="{StaticResource Text.Secondary}" Margin="0,6,0,0" Text="" />
                                         <TextBlock x:Name="SysDrive" Style="{StaticResource Text.Secondary}" Text="" />
                                         <TextBlock x:Name="SysDrives" Style="{StaticResource Text.Secondary}" Text="" />
