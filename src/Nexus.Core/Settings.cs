@@ -68,6 +68,15 @@ public sealed class IslandSettings
     /// <summary>Update channel (UPD-1): which manifest.json the updater follows.</summary>
     public UpdateChannel UpdateChannel { get; set; } = UpdateChannel.Stable;
 
+    /// <summary>Silent update check at startup (UPD-2), at most every
+    /// <see cref="UpdateCheckPolicy.Interval"/>. Default ON (announce-only:
+    /// never downloads or applies anything by itself).</summary>
+    public bool AutoCheckUpdates { get; set; } = true;
+
+    /// <summary>Unix time of the last update-check attempt (UPD-2);
+    /// 0 = never. Sanitized to [0, 2100-01-01].</summary>
+    public long LastUpdateCheckUnixSeconds { get; set; }
+
     /// <summary>Auto-restart crashed isolated modules with backoff (MOD-3). Default on.</summary>
     public bool AutoRestartIsolatedModules { get; set; } = true;
 
@@ -122,6 +131,8 @@ public sealed class IslandSettings
             AccentPresetId = AccentPresets.ById(AccentPresetId).Id,
             AiHistoryEnabled = AiHistoryEnabled,
             UpdateChannel = Enum.IsDefined(UpdateChannel) ? UpdateChannel : UpdateChannel.Stable,
+            AutoCheckUpdates = AutoCheckUpdates,
+            LastUpdateCheckUnixSeconds = Math.Clamp(LastUpdateCheckUnixSeconds, 0, 4102444800L),
             AutoRestartIsolatedModules = AutoRestartIsolatedModules,
             PomodoroWorkMinutes = Math.Clamp(PomodoroWorkMinutes, 1, 240),
             PomodoroShortBreakMinutes = Math.Clamp(PomodoroShortBreakMinutes, 1, 240),

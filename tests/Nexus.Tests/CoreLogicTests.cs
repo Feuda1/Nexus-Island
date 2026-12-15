@@ -363,6 +363,29 @@ public class SettingsTests
         Assert.Equal(expected, settings.PomodoroTotalFocusMinutes);
     }
 
+    // UPD-2: last-check stamp clamps to [0, 2100-01-01]; the toggle copies through.
+    [Theory]
+    [InlineData(-5L, 0L)]
+    [InlineData(0L, 0L)]
+    [InlineData(1730000000L, 1730000000L)]
+    [InlineData(long.MaxValue, 4102444800L)]
+    public void Sanitized_ClampsLastUpdateCheck(long input, long expected)
+    {
+        var settings = new IslandSettings { LastUpdateCheckUnixSeconds = input, AutoCheckUpdates = false }.Sanitized();
+        Assert.Equal(expected, settings.LastUpdateCheckUnixSeconds);
+        Assert.False(settings.AutoCheckUpdates);
+    }
+
+    [Fact]
+    public void FreshSettings_AutoCheckUpdatesOnAndNeverChecked()
+    {
+        // Pin the first-install default (UPD-2 review): silent announce-only
+        // checks are ON, and no check has happened yet (due immediately).
+        var settings = new IslandSettings();
+        Assert.True(settings.AutoCheckUpdates);
+        Assert.Equal(0, settings.LastUpdateCheckUnixSeconds);
+    }
+
     [Theory]
     [InlineData(-1, 0)]
     [InlineData(0, 0)]

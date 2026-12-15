@@ -195,6 +195,9 @@ public partial class MainWindow : Window
         _ = _isolatedHost.StartAllAsync(_settings.DisabledIsolatedModules);
         RefreshIsolatedModulesUi();
 
+        // UPD-2: silent cadence check (announce-only; never downloads).
+        _ = RunAutoUpdateCheckAsync();
+
         // Only now is the new build "verified": everything above (timers, media,
         // DB, isolated host) survived a full load. A crash anywhere earlier
         // leaves the pending marker armed for StartupGuard to roll back.
@@ -2511,6 +2514,7 @@ public partial class MainWindow : Window
             FullscreenCheckBox.IsChecked = _settings.HideOnFullscreen;
             GamingSummaryCheckBox.IsChecked = _settings.GamingSessionSummaryMinutes > 0;
             DndDuringFullscreenCheckBox.IsChecked = _settings.DndDuringFullscreen;
+            AutoCheckUpdatesCheckBox.IsChecked = _settings.AutoCheckUpdates;
             AutoRestartCheckBox.IsChecked = _settings.AutoRestartIsolatedModules;
             _isolatedHost.AutoRestartEnabled = _settings.AutoRestartIsolatedModules;
             CpuThresholdSlider.Value = _settings.CpuWarningThreshold;
@@ -3142,6 +3146,69 @@ public partial class MainWindow : Window
         }
     }
 
+    private void AutoCheckUpdatesCheckBox_Click(object sender, RoutedEventArgs e)
+    {
+        if (_loadingSettings)
+        {
+            return;
+        }
+
+        _settings.AutoCheckUpdates = AutoCheckUpdatesCheckBox.IsChecked == true;
+        SaveSettings();
+    }
+
+    /// <summary>Stamps the last-check time (UPD-2) for BOTH the silent
+    /// startup check and the manual button, so the cadence always reflects
+    /// the most recent attempt regardless of who triggered it.</summary>
+    private void RecordUpdateCheckAttempt()
+    {
+        _settings.LastUpdateCheckUnixSeconds = UpdateCheckPolicy.Stamp(DateTimeOffset.Now);
+        SaveSettings();
+    }
+
+    private bool _autoUpdateCheckRunning;
+
+    /// <summary>Silent startup check (UPD-2): manifest fetch only — never
+    /// downloads or applies. A newer version becomes a persisted
+    /// notification pointing at the Updates page; every failure is logged
+    /// and swallowed (the island must come up regardless).</summary>
+    private async Task RunAutoUpdateCheckAsync()
+    {
+        if (_autoUpdateCheckRunning
+            || !UpdateCheckPolicy.IsDue(_settings.AutoCheckUpdates, false, _settings.LastUpdateCheckUnixSeconds, DateTimeOffset.Now))
+        {
+            return;
+        }
+
+        _autoUpdateCheckRunning = true;
+        try
+        {
+            // No ConfigureAwait(false) here (or on the caller's side): the
+            // continuation must return to the UI thread — PushNotification,
+            // _autoUpdateCheckRunning and SaveSettings all assume it.
+            UpdateManifest? manifest = await _updateService.CheckAsync(_settings.UpdateChannel);
+            if (manifest is not null)
+            {
+                // Low priority on purpose (UPD-2 review): persisted + badge,
+                // but never the transient popup — an ignored update must not
+                // hijack the island every 3 days.
+                PushNotification(
+                    "Доступно обновление",
+                    $"Версия {manifest.Version} (канал: {ChannelName(_settings.UpdateChannel)}). Откройте страницу «Обновления», чтобы скачать и применить.",
+                    NotificationPriority.Low);
+            }
+        }
+        catch (Exception ex)
+        {
+            FileLogger.Write($"auto update check failed: {ex.Message}");
+        }
+        finally
+        {
+            _autoUpdateCheckRunning = false;
+            RecordUpdateCheckAttempt();
+        }
+    }
+
     private async void UpdCheck_Click(object sender, RoutedEventArgs e)
     {
         UpdCheckButton.IsEnabled = false;
@@ -3178,6 +3245,7 @@ public partial class MainWindow : Window
         finally
         {
             UpdCheckButton.IsEnabled = true;
+            RecordUpdateCheckAttempt();
         }
     }
 

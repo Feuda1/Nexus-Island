@@ -582,6 +582,9 @@
                                 </StackPanel>
                                 <TextBlock x:Name="UpdStatus" Style="{StaticResource Text.Caption}" Margin="0,6,0,0" TextWrapping="Wrap" Text="" />
 
+                                <CheckBox x:Name="AutoCheckUpdatesCheckBox" Content="Проверять обновления при запуске (раз в 3 дня)"
+                                          Foreground="{DynamicResource TextPrimaryBrush}" Click="AutoCheckUpdatesCheckBox_Click"
+                                          Margin="0,10,0,0" />
                                 <CheckBox x:Name="AutoRestartCheckBox" Content="Автоперезапуск модулей при падении"
                                           Foreground="{DynamicResource TextPrimaryBrush}" Click="AutoRestartCheckBox_Click"
                                           Margin="0,14,0,6" />
