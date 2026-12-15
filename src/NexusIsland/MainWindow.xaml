@@ -476,6 +476,9 @@
                                 <TextBlock Text="Акцентный цвет" Style="{StaticResource Text.Secondary}" Margin="0,0,0,4" />
                                 <WrapPanel x:Name="AccentPresetPanel" Margin="0,0,0,10" />
 
+                                <TextBlock Text="Вкладки" Style="{StaticResource Text.Secondary}" Margin="0,0,0,4" />
+                                <WrapPanel x:Name="PageTabsPanel" Margin="0,0,0,10" />
+
                                 <Grid Margin="0,0,0,2">
                                     <TextBlock Text="Прозрачность" Style="{StaticResource Text.Secondary}" />
                                     <TextBlock x:Name="OpacityLabel" Style="{StaticResource Text.Secondary}" HorizontalAlignment="Right" />

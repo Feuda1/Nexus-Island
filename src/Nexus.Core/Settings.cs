@@ -43,6 +43,10 @@ public sealed class IslandSettings
 
     public List<string> PinnedAppIds { get; set; } = new();
 
+    /// <summary>CUST-2: sub-island pages whose nav tabs are hidden
+    /// (sanitized via PageTabs.SanitizeHidden; Home/Settings never hide).</summary>
+    public List<string> HiddenPageNames { get; set; } = new();
+
     /// <summary>Ids of isolated modules (MOD-2) the user disabled in settings; not auto-started.</summary>
     public List<string> DisabledIsolatedModules { get; set; } = new();
 
@@ -104,6 +108,7 @@ public sealed class IslandSettings
             CpuWarningThreshold = Math.Clamp(CpuWarningThreshold, 0, 100),
             GamingSessionSummaryMinutes = Math.Clamp(GamingSessionSummaryMinutes, 0, 480),
             PinnedAppIds = PinnedAppIds?.Where(p => !string.IsNullOrWhiteSpace(p)).Distinct().ToList() ?? new(),
+            HiddenPageNames = PageTabs.SanitizeHidden(HiddenPageNames),
             DisabledIsolatedModules = DisabledIsolatedModules?.Where(p => !string.IsNullOrWhiteSpace(p)).Distinct().ToList() ?? new(),
             AiBaseUrl = SanitizedAiBaseUrl(),
             AiModel = string.IsNullOrWhiteSpace(AiModel) ? AiChatConfig.DefaultModel : AiModel.Trim(),

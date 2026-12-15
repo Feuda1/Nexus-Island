@@ -148,6 +148,7 @@ public partial class MainWindow : Window
         ApplyTheme();
         Reposition(animate: false);
         LoadSettingsIntoUi();
+        ApplyPageTabVisibility();
         ShowPage(_currentPage);
         RefreshClipboardUi();
         RefreshNotificationUi();
@@ -474,11 +475,10 @@ public partial class MainWindow : Window
     // The expanded panel is a set of pages shown one at a time instead of one
     // long scrolling stack: tabs on top, exactly one page visible below.
 
-    private static readonly string[] PageNames =
-    {
-        "PageHome", "DevCard", "AiCard", "LauncherCard",
-        "ClipboardCard", "NotificationsCard", "SettingsCard", "UpdatesCard", "FocusCard",
-    };
+    // CUST-2 review: single source of truth — derive from Core PageTabs.All
+    // so the shell list can never drift from the visibility catalog. The
+    // remaining pair (All vs XAML tab Tags) fails visibly, not silently.
+    private static readonly string[] PageNames = PageTabs.All;
 
     private string _currentPage = "PageHome";
 
@@ -492,7 +492,9 @@ public partial class MainWindow : Window
 
     private void ShowPage(string page)
     {
-        if (!PageNames.Contains(page))
+        // CUST-2: a hidden page's tab is collapsed, so it cannot be shown
+        // either — programmatic callers (hotkeys) land on Home instead.
+        if (!PageNames.Contains(page) || !PageTabs.IsVisible(page, _settings.HiddenPageNames))
         {
             page = "PageHome";
         }
@@ -509,6 +511,93 @@ public partial class MainWindow : Window
         foreach (Button button in PageNavPanel.Children.OfType<Button>())
         {
             SetThemeButtonState(button, button.Tag as string == page);
+        }
+    }
+
+    // CUST-2: optional-page visibility chips in Settings. A chip is ENACTED
+    // (accent + semibold, like the DND presets) when its tab is SHOWN.
+    // Required pages (Home/Settings) get no chip — they cannot be hidden.
+    private static readonly Dictionary<string, string> PageTabLabels = new()
+    {
+        ["DevCard"] = "Разработка",
+        ["AiCard"] = "AI",
+        ["LauncherCard"] = "Поиск",
+        ["ClipboardCard"] = "Буфер",
+        ["NotificationsCard"] = "Уведомл.",
+        ["UpdatesCard"] = "Обновления",
+        ["FocusCard"] = "Фокус",
+    };
+
+    private void RefreshPageTabChips()
+    {
+        PageTabsPanel.Children.Clear();
+        var style = TryFindResource("IconButton") as Style;
+        var accent = TryFindResource("AccentBrush") as Brush;
+        foreach (string page in PageTabs.All)
+        {
+            if (PageTabs.Required.Contains(page))
+            {
+                continue;
+            }
+
+            bool visible = PageTabs.IsVisible(page, _settings.HiddenPageNames);
+            var chip = new Button
+            {
+                Content = PageTabLabels.TryGetValue(page, out string? label) ? label : page,
+                Tag = page,
+                Style = style,
+                Width = double.NaN,
+                MinWidth = 58,
+                Height = 26,
+                FontSize = 11,
+                Margin = new Thickness(0, 0, 6, 6),
+            };
+            if (visible)
+            {
+                chip.FontWeight = FontWeights.SemiBold;
+                if (accent is not null)
+                {
+                    chip.Foreground = accent;
+                }
+            }
+
+            chip.ToolTip = visible ? "Вкладка показана — нажмите, чтобы скрыть" : "Вкладка скрыта — нажмите, чтобы показать";
+            chip.Click += PageTabChip_Click;
+            PageTabsPanel.Children.Add(chip);
+        }
+    }
+
+    private void PageTabChip_Click(object sender, RoutedEventArgs e)
+    {
+        if (_loadingSettings || sender is not Button { Tag: string page })
+        {
+            return;
+        }
+
+        bool currentlyVisible = PageTabs.IsVisible(page, _settings.HiddenPageNames);
+        _settings.HiddenPageNames = PageTabs.WithVisibility(_settings.HiddenPageNames, page, visible: !currentlyVisible);
+        SaveSettings();
+        RefreshPageTabChips();
+        ApplyPageTabVisibility();
+    }
+
+    /// <summary>CUST-2: collapses nav buttons of hidden pages; if the
+    /// current page just became hidden, falls back to Home (always visible).</summary>
+    private void ApplyPageTabVisibility()
+    {
+        foreach (Button button in PageNavPanel.Children.OfType<Button>())
+        {
+            if (button.Tag is string page)
+            {
+                button.Visibility = PageTabs.IsVisible(page, _settings.HiddenPageNames)
+                    ? Visibility.Visible
+                    : Visibility.Collapsed;
+            }
+        }
+
+        if (!PageTabs.IsVisible(_currentPage, _settings.HiddenPageNames))
+        {
+            ShowPage("PageHome");
         }
     }
 
@@ -2307,6 +2396,7 @@ public partial class MainWindow : Window
             UpdateDndIcon();
             UpdateThemeButtons();
             RefreshAccentPresetChips();
+            RefreshPageTabChips();
             RefreshMonitorUi();
             UpdateSettingsMeta();
             TrayMenuStateChanged?.Invoke(_settings.DoNotDisturb, _settings.FocusMode);
@@ -2377,6 +2467,11 @@ public partial class MainWindow : Window
         // theme — repaint from the new dictionary (same treatment as the
         // other snapshot-brush sites refreshed on accent/theme change).
         SetAiEndpointHealth(_aiEndpointReachable);
+        // CUST-2 review: page-tab chips snapshot the accent brush too —
+        // repaint them from the new theme (ApplyTheme also runs on load,
+        // before LoadSettingsIntoUi builds chips the first time; the
+        // panel exists by then and an empty rebuild is harmless).
+        RefreshPageTabChips();
         UpdateThemeButtons();
     }
 
@@ -2474,6 +2569,7 @@ public partial class MainWindow : Window
         RefreshClipboardUi();
         RefreshLauncherUi(SearchBox.Text ?? string.Empty);
         RefreshAccentPresetChips();
+        RefreshPageTabChips();
     }
 
     private void RefreshAccentPresetChips()
