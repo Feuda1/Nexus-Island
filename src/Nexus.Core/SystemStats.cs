@@ -81,7 +81,11 @@ public sealed record SystemSnapshot(
     IReadOnlyList<DriveUsage>? Drives = null,
     // SYS-7: PDH instance name of the adapter the network counters are
     // bound to (NET-1 active pick); null/empty until the first probe lands.
-    string? NetworkAdapterName = null);
+    string? NetworkAdapterName = null,
+    // SYS-8: AC/charging facts for the battery stage suffix; both false
+    // when power state is unknown.
+    bool BatteryOnAcPower = false,
+    bool BatteryIsCharging = false);
 
 /// <summary>One ready fixed drive's usage (SYS-6).</summary>
 public sealed record DriveUsage(string Name, double UsedPercent);
@@ -143,6 +147,56 @@ public static class BatteryFormatter
         return totalMinutes < 60
             ? $"~{totalMinutes} мин"
             : $"~{totalMinutes / 60} ч {totalMinutes % 60} мин";
+    }
+}
+
+/// <summary>
+/// Battery stage suffix for the System card (SYS-8): a short human stage
+/// next to the percent — "· заряжается", "· полный заряд", "· низкий
+/// заряд", "· критический заряд". Priority (SYS-8 review): CRITICAL
+/// (≤10%) outranks everything — the Charging flag does not guarantee net
+/// charging under a weak adapter, and the parenthesised state already
+/// says "(Charging)", so no information is lost. Charging beats low
+/// (11–25%: recovering on power); full at ≥99% on AC. Empty when the
+/// percent is unknown/out-of-range or the state is unremarkable, so the
+/// line stays exactly as informative as the OS data allows. Pure.
+/// </summary>
+public static class BatteryStageFormatter
+{
+    public const int CriticalPercent = 10;
+
+    public const int LowPercent = 25;
+
+    public const int FullPercent = 99;
+
+    public static string FormatStageSuffix(int? percent, bool onAcPower, bool isCharging)
+    {
+        if (percent is not { } pct || pct is < 0 or > 100)
+        {
+            return string.Empty;
+        }
+
+        // Critical first, unconditionally (review): the Charging flag does
+        // not prove net charging under a weak adapter, and "(Charging)" is
+        // already in the state text — the suffix is the only place urgency
+        // can appear.
+        if (pct <= CriticalPercent)
+        {
+            return " · критический заряд";
+        }
+
+        if (onAcPower && isCharging)
+        {
+            // At/near full the useful word is "full", not "charging".
+            return pct >= FullPercent ? " · полный заряд" : " · заряжается";
+        }
+
+        if (onAcPower)
+        {
+            return pct >= FullPercent ? " · полный заряд" : string.Empty;
+        }
+
+        return pct <= LowPercent ? " · низкий заряд" : string.Empty;
     }
 }
 

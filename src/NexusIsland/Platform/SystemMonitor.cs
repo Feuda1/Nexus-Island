@@ -73,7 +73,7 @@ internal sealed class SystemMonitor : IDisposable
         double cpu = SampleCpu();
         var (memPct, used, total) = SampleMemory();
         var (driveName, drivePct) = SampleDrive();
-        var (batteryPct, batteryState) = SampleBattery();
+        var (batteryPct, batteryState, batteryOnAc, batteryCharging) = SampleBattery();
         var (down, up) = SampleNetwork();
 
         return new SystemSnapshot(
@@ -94,7 +94,9 @@ internal sealed class SystemMonitor : IDisposable
             Drives: SampleDrives(),
             // SYS-7: name of the instance the counters are bound to (set by
             // the NET-1 probe inside SampleNetwork above); null pre-probe.
-            NetworkAdapterName: _networkInstance);
+            NetworkAdapterName: _networkInstance,
+            BatteryOnAcPower: batteryOnAc,
+            BatteryIsCharging: batteryCharging);
     }
 
     private double SampleCpu()
@@ -190,21 +192,24 @@ internal sealed class SystemMonitor : IDisposable
         return result;
     }
 
-    private (int? Pct, string? State) SampleBattery()
+    private (int? Pct, string? State, bool OnAc, bool Charging) SampleBattery()
     {
         var status = System.Windows.Forms.SystemInformation.PowerStatus;
-        if (status.PowerLineStatus == System.Windows.Forms.PowerLineStatus.Unknown)
+        // SYS-8 review: a desktop without a battery reports Online + 100% —
+        // never fabricate a charge line for hardware that isn't there.
+        if (status.PowerLineStatus == System.Windows.Forms.PowerLineStatus.Unknown
+            || status.BatteryChargeStatus.HasFlag(System.Windows.Forms.BatteryChargeStatus.NoSystemBattery))
         {
-            return (null, null);
+            return (null, null, false, false);
         }
 
         int? pct = status.BatteryLifePercent >= 0 && status.BatteryLifePercent <= 1
             ? (int)Math.Round(status.BatteryLifePercent * 100)
             : null;
-        string state = status.PowerLineStatus == System.Windows.Forms.PowerLineStatus.Online
-            ? (status.BatteryChargeStatus.HasFlag(System.Windows.Forms.BatteryChargeStatus.Charging) ? "Charging" : "On AC")
-            : "On battery";
-        return (pct, state);
+        bool onAc = status.PowerLineStatus == System.Windows.Forms.PowerLineStatus.Online;
+        bool charging = status.BatteryChargeStatus.HasFlag(System.Windows.Forms.BatteryChargeStatus.Charging);
+        string state = onAc ? (charging ? "Charging" : "On AC") : "On battery";
+        return (pct, state, onAc, charging);
     }
 
     /// <summary>SYS-4: estimated seconds of battery runtime left, or null when

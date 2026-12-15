@@ -1156,9 +1156,13 @@ public partial class MainWindow : Window
         SysNetworkAdapter.Text = NetworkAdapterFormatter.FormatDetailLine(snapshot.NetworkAdapterName);
 
         // SYS-4: append the runtime estimate only when the OS provided one.
+        // SYS-8: stage suffix ("· заряжается" / "· критический заряд" / …)
+        // when the charge level warrants a word; empty otherwise.
         string remainingText = BatteryFormatter.FormatRemaining(snapshot.BatteryRemaining);
+        string stageText = BatteryStageFormatter.FormatStageSuffix(
+            snapshot.BatteryPercent, snapshot.BatteryOnAcPower, snapshot.BatteryIsCharging);
         SysBattery.Text = snapshot.BatteryPercent is int bp
-            ? $"Батарея: {bp}% ({snapshot.BatteryState})" + (remainingText.Length > 0 ? $" · {remainingText}" : string.Empty)
+            ? $"Батарея: {bp}% ({snapshot.BatteryState})" + stageText + (remainingText.Length > 0 ? $" · {remainingText}" : string.Empty)
             : string.Empty;
 
         SysDrive.Text = snapshot.PrimaryDriveUsedPercent is double dp && snapshot.PrimaryDriveName is not null
