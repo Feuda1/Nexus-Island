@@ -82,4 +82,48 @@ public static class ForegroundLabel
 
         return cleaned;
     }
+
+    /// <summary>
+    /// Compact Russian session length for the gaming label (GAM-2):
+    /// under a minute → "" (the caller shows the bare label), then
+    /// "N минута/минуты/минут", and from an hour up "H час… M минута…"
+    /// with the zero-minute part omitted. Negative spans also yield "".
+    /// </summary>
+    public static string FormatDuration(TimeSpan duration)
+    {
+        if (duration < TimeSpan.FromMinutes(1))
+        {
+            return string.Empty;
+        }
+
+        long totalMinutes = (long)duration.TotalMinutes;
+        if (totalMinutes < 60)
+        {
+            return $"{totalMinutes} {Plural(totalMinutes, "минута", "минуты", "минут")}";
+        }
+
+        long hours = totalMinutes / 60;
+        long minutes = totalMinutes % 60;
+        string hourText = $"{hours} {Plural(hours, "час", "часа", "часов")}";
+        return minutes == 0
+            ? hourText
+            : $"{hourText} {minutes} {Plural(minutes, "минута", "минуты", "минут")}";
+    }
+
+    private static string Plural(long n, string one, string few, string many)
+    {
+        long mod10 = n % 10;
+        long mod100 = n % 100;
+        if (mod10 == 1 && mod100 != 11)
+        {
+            return one;
+        }
+
+        if (mod10 is >= 2 and <= 4 && mod100 is not (>= 12 and <= 14))
+        {
+            return few;
+        }
+
+        return many;
+    }
 }

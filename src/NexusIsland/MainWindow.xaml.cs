@@ -670,6 +670,11 @@ public partial class MainWindow : Window
     private bool _dndBySchedule;
     private bool _fullscreenActive;
     private string _gamingLabel = string.Empty;
+
+    // GAM-2: when the current fullscreen streak started, and the last
+    // rendered gaming line so 2s ticks only touch the label on change.
+    private DateTimeOffset? _fullscreenSince;
+    private string _lastGamingText = string.Empty;
     private string _lastActiveLabel = string.Empty;
 
     private bool EffectiveDoNotDisturb => _settings.DoNotDisturb || _dndBySchedule;
@@ -857,20 +862,55 @@ public partial class MainWindow : Window
         // HideOnFullscreen is off. Process name only — no window titles.
         // Mode lives in _fullscreenActive; an unavailable foreground name
         // keeps the previous gaming text instead of clearing the mode.
+        bool wasFullscreen = _fullscreenActive;
         _fullscreenActive = fullscreen;
         if (fullscreen)
         {
+            if (!wasFullscreen)
+            {
+                _fullscreenSince = DateTimeOffset.Now;
+            }
+
             string gamingLabel = ForegroundLabel.Format(
                 ForegroundApp.GetCurrentProcessName(Environment.ProcessId));
             if (gamingLabel.Length > 0 && gamingLabel != _gamingLabel)
             {
+                // GAM-2 review: a different app taking over fullscreen
+                // mid-streak starts its own session clock; the first label
+                // learned keeps the streak start set above.
+                if (_gamingLabel.Length > 0)
+                {
+                    _fullscreenSince = DateTimeOffset.Now;
+                }
+
                 _gamingLabel = gamingLabel;
-                ForegroundText.Text = $"В игре: {gamingLabel}";
+            }
+
+            if (_gamingLabel.Length > 0)
+            {
+                // GAM-2: append the session length ("В игре: X · 12 минут").
+                // Rebuilt every tick from the stored label + start time so
+                // an unavailable foreground name keeps the previous text.
+                // Wall-clock based on purpose: suspend time counts toward
+                // the session; a backward clock step just shows the bare
+                // label again (FormatDuration returns "" for negatives).
+                string duration = ForegroundLabel.FormatDuration(
+                    _fullscreenSince is { } since ? DateTimeOffset.Now - since : TimeSpan.Zero);
+                string text = duration.Length > 0
+                    ? $"В игре: {_gamingLabel} · {duration}"
+                    : $"В игре: {_gamingLabel}";
+                if (text != _lastGamingText)
+                {
+                    _lastGamingText = text;
+                    ForegroundText.Text = text;
+                }
             }
         }
-        else if (_gamingLabel.Length > 0)
+        else if (_gamingLabel.Length > 0 || wasFullscreen)
         {
             _gamingLabel = string.Empty;
+            _fullscreenSince = null;
+            _lastGamingText = string.Empty;
             ForegroundText.Text = _lastActiveLabel.Length > 0
                 ? $"Активно: {_lastActiveLabel}"
                 : "Активно: —";
