@@ -21,7 +21,9 @@ internal sealed class DevProjectService
         DevBacklogInfo Backlog,
         IReadOnlyList<DevCommit> Commits,
         string? Branch = null,
-        int DirtyCount = -1); // -1 = unknown (git unavailable), 0 = clean tree
+        int DirtyCount = -1, // -1 = unknown (git unavailable), 0 = clean tree
+        int? Ahead = null,   // DEV-4: commits ahead of upstream; null = no upstream/unknown
+        int? Behind = null); // DEV-4: commits behind upstream
 
     public static string? FindRepoRoot()
     {
@@ -60,24 +62,30 @@ internal sealed class DevProjectService
         var state = DevProjectParser.ParseState(ReadOrNull(Path.Combine(root, "PROJECT_STATE.md")));
         var backlog = DevProjectParser.ParseBacklog(ReadOrNull(Path.Combine(root, "BACKLOG.md")));
 
-        // The three git calls are independent: run them concurrently so one
-        // hung git costs one 3s budget, not three stacked (review fix).
+        // The git calls are independent: run them concurrently so one
+        // hung git costs one 3s budget, not stacked budgets (review fix).
         var commitsTask = Task.Run(() => ReadGitLog(root));
         var branchTask = Task.Run(() => ReadGitBranch(root));
         var dirtyTask = Task.Run(() => ReadGitDirtyCount(root));
+        var syncTask = Task.Run(() => ReadGitSyncOffset(root));
         try
         {
-            Task.WaitAll(commitsTask, branchTask, dirtyTask);
+            Task.WaitAll(commitsTask, branchTask, dirtyTask, syncTask);
         }
         catch (Exception ex)
         {
             FileLogger.Write($"dev panel: git refresh failed: {ex.Message}");
         }
 
+        var (ahead, behind) = syncTask.IsCompletedSuccessfully
+            ? syncTask.Result
+            : (null, null);
         return new DevSnapshot(root, state, backlog,
             commitsTask.IsCompletedSuccessfully ? commitsTask.Result : Array.Empty<DevCommit>(),
             branchTask.IsCompletedSuccessfully ? branchTask.Result : null,
-            dirtyTask.IsCompletedSuccessfully ? dirtyTask.Result : -1);
+            dirtyTask.IsCompletedSuccessfully ? dirtyTask.Result : -1,
+            ahead,
+            behind);
     }
 
     private static string? ReadOrNull(string path)
@@ -113,6 +121,14 @@ internal sealed class DevProjectService
     {
         string? output = RunGitReadOnly(root, "status", "--porcelain", "--untracked-files=normal");
         return output is null ? -1 : DevProjectParser.CountDirtyEntries(output);
+    }
+
+    /// <summary>Ahead/behind vs upstream (DEV-4) via the status branch header;
+    /// (null, null) when there is no upstream or git failed.</summary>
+    private static (int? Ahead, int? Behind) ReadGitSyncOffset(string root)
+    {
+        string? output = RunGitReadOnly(root, "status", "--porcelain", "--branch", "--untracked-files=normal");
+        return DevProjectParser.ParseSyncOffset(output);
     }
 
     /// <summary>Runs one read-only git command with the panel's 3s budget.

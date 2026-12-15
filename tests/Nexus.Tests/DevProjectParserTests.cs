@@ -122,4 +122,35 @@ public class DevProjectParserTests
     {
         Assert.Equal(expected, DevProjectParser.CountDirtyEntries(output));
     }
+
+    [Theory]
+    [InlineData("## main...origin/main", null, null)]
+    [InlineData("## main...origin/main [ahead 1]", 1, null)]
+    [InlineData("## main...origin/main [behind 2]", null, 2)]
+    [InlineData("## main...origin/main [ahead 3, behind 2]", 3, 2)]
+    [InlineData("## main...origin/main [ahead 12, behind 345]", 12, 345)]
+    [InlineData("## main...origin/ahead [ahead 1]", 1, null)]
+    [InlineData("## main...origin/behind [behind 2]", null, 2)]
+    [InlineData("## main", null, null)]
+    [InlineData("## No commits yet on main", null, null)]
+    [InlineData("## HEAD (no branch)", null, null)]
+    [InlineData("## main...origin/main [gone]", null, null)]
+    [InlineData(" M src/a.cs", null, null)]
+    [InlineData("", null, null)]
+    [InlineData(null, null, null)]
+    public void ParseSyncOffset_ReadsCountsOrNull(string? output, int? expectedAhead, int? expectedBehind)
+    {
+        var (ahead, behind) = DevProjectParser.ParseSyncOffset(output);
+        Assert.Equal(expectedAhead, ahead);
+        Assert.Equal(expectedBehind, behind);
+    }
+
+    [Fact]
+    public void ParseSyncOffset_HeaderFollowedByEntries_ReadsHeaderOnly()
+    {
+        var (ahead, behind) = DevProjectParser.ParseSyncOffset(
+            "## main...origin/main [ahead 2, behind 1]\n M src/a.cs\n");
+        Assert.Equal(2, ahead);
+        Assert.Equal(1, behind);
+    }
 }

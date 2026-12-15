@@ -1328,12 +1328,21 @@ public partial class MainWindow : Window
                     ? "Бэклог пуст"
                     : $"В бэклоге открыто: {snapshot.Backlog.OpenItems.Count} · " +
                       string.Join(", ", snapshot.Backlog.OpenItems.Take(6).Select(i => i.Id));
+                // DEV-4: sync offset vs upstream; silent when unknown/zero.
+                string syncSuffix = (snapshot.Ahead, snapshot.Behind) switch
+                {
+                    (> 0, > 0) => $" · ↑{snapshot.Ahead} ↓{snapshot.Behind}",
+                    (> 0, _) => $" · ↑{snapshot.Ahead}",
+                    (_, > 0) => $" · ↓{snapshot.Behind}",
+                    _ => string.Empty,
+                };
                 DevBranch.Text = (string.IsNullOrWhiteSpace(snapshot.Branch)
                         ? "Ветка: —"
                         : $"Ветка: {snapshot.Branch}")
                     + (snapshot.DirtyCount > 0
                         ? $" · изменений: {snapshot.DirtyCount}"
-                        : snapshot.DirtyCount == 0 ? " · чисто" : string.Empty);
+                        : snapshot.DirtyCount == 0 ? " · чисто" : string.Empty)
+                    + syncSuffix;
                 DevCommits.Text = snapshot.Commits.Count == 0
                     ? "Коммиты: —"
                     : string.Join("\n", snapshot.Commits.Take(4).Select(c => $"{c.Hash} {c.Subject} ({c.RelativeDate})"));

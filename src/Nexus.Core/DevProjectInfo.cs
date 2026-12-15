@@ -133,6 +133,60 @@ public static class DevProjectParser
         return count;
     }
 
+    /// <summary>
+    /// Ahead/behind counts vs the upstream branch (DEV-4), parsed from the
+    /// `git status --porcelain --branch` header line. Both counts are null
+    /// when the branch has no upstream (or the output is not a status
+    /// header) — silence beats a fabricated "0/0".
+    /// </summary>
+    public static (int? Ahead, int? Behind) ParseSyncOffset(string? porcelainBranchOutput)
+    {
+        if (string.IsNullOrWhiteSpace(porcelainBranchOutput))
+        {
+            return (null, null);
+        }
+
+        string header = porcelainBranchOutput.Trim().Split('\n')[0].Trim();
+        if (!header.StartsWith("## ", StringComparison.Ordinal))
+        {
+            return (null, null);
+        }
+
+        int? ahead = ExtractCount(header, "ahead ");
+        int? behind = ExtractCount(header, "behind ");
+        return (ahead, behind);
+    }
+
+    private static int? ExtractCount(string text, string marker)
+    {
+        // Keep searching past digit-less matches: an upstream literally
+        // named "origin/ahead" puts "ahead " before the bracket, and the
+        // real count sits in the "[ahead N]" suffix after it (DEV-4 review).
+        int from = 0;
+        while (true)
+        {
+            int i = text.IndexOf(marker, from, StringComparison.Ordinal);
+            if (i < 0)
+            {
+                return null;
+            }
+
+            int start = i + marker.Length;
+            int end = start;
+            while (end < text.Length && char.IsDigit(text[end]))
+            {
+                end++;
+            }
+
+            if (end > start)
+            {
+                return int.TryParse(text[start..end], out int value) ? value : null;
+            }
+
+            from = start;
+        }
+    }
+
     /// <summary>Parses `git log --format=%h%x09%s%x09%cr` lines (tab-separated).</summary>
     public static IReadOnlyList<DevCommit> ParseGitLog(string? output, int max = 8)
     {
