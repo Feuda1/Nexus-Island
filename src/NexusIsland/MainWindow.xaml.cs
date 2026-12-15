@@ -1091,6 +1091,8 @@ public partial class MainWindow : Window
         SysRam.Text = snapshot.MemoryTotalBytes > 0
             ? $"{snapshot.MemoryPercent:0}% · {ByteFormatter.Format(snapshot.MemoryUsedBytes)}"
             : "—";
+        // SYS-5: free/total detail line; empty (hidden) when total unknown.
+        SysRamFree.Text = MemoryFormatter.FormatFree(snapshot.MemoryUsedBytes, snapshot.MemoryTotalBytes);
         SysRamBar.Value = snapshot.MemoryPercent;
 
         if (snapshot.GpuPercent is double gpu)

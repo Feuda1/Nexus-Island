@@ -228,6 +228,7 @@
                                     <StackPanel Grid.Column="1">
                                         <TextBlock Text="Память" Style="{StaticResource Text.Caption}" />
                                         <TextBlock x:Name="SysRam" Style="{StaticResource Text.Metric}" FontSize="17" Text="—" />
+                                        <TextBlock x:Name="SysRamFree" Style="{StaticResource Text.Secondary}" Text="" />
                                         <ProgressBar x:Name="SysRamBar" Height="4" Minimum="0" Maximum="100" Margin="0,4,0,10"
                                                      Foreground="{DynamicResource AccentBrush}" Background="{DynamicResource TrackBgBrush}" BorderThickness="0" />
                                         <TextBlock Text="Сеть ↓ / ↑" Style="{StaticResource Text.Caption}" />

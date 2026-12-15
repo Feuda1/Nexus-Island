@@ -105,6 +105,23 @@ public static class BatteryFormatter
     }
 }
 
+/// <summary>Free/total memory caption for the System card (SYS-5): "свободно
+/// 12.3 GB из 31.5 GB". Empty when the total is unknown (0) so the caller
+/// hides the line instead of showing a fabricated "0 из 0". Pure.</summary>
+public static class MemoryFormatter
+{
+    public static string FormatFree(ulong usedBytes, ulong totalBytes)
+    {
+        if (totalBytes == 0)
+        {
+            return string.Empty;
+        }
+
+        ulong freeBytes = usedBytes <= totalBytes ? totalBytes - usedBytes : 0;
+        return $"свободно {ByteFormatter.Format(freeBytes)} из {ByteFormatter.Format(totalBytes)}";
+    }
+}
+
 /// <summary>One row of the "top processes" list (filled when available).</summary>
 public sealed record ProcessInfo(string Name, double CpuPercent, ulong WorkingSetBytes);
 
