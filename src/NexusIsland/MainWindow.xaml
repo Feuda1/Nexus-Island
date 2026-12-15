@@ -448,6 +448,11 @@
                                               Data="{StaticResource Icon.Trash}" />
                                     </Button>
                                 </Grid>
+                                <!-- NOTIF-5: view filter over the same list (session-only; clear-all stays global) -->
+                                <WrapPanel x:Name="NotificationFilterPanel" Margin="0,4,0,0">
+                                    <Button Content="Все" Tag="All" Click="NotificationFilter_Click" Style="{StaticResource IconButton}" Width="52" Height="24" FontSize="11" />
+                                    <Button Content="Важные" Tag="Important" Click="NotificationFilter_Click" Style="{StaticResource IconButton}" Width="72" Height="24" FontSize="11" Margin="4,0,0,0" />
+                                </WrapPanel>
                                 <ScrollViewer MaxHeight="430" VerticalScrollBarVisibility="Auto"
                                               HorizontalScrollBarVisibility="Disabled" Margin="0,6,0,0"
                                               PreviewMouseWheel="ScrollViewer_PreviewMouseWheel">

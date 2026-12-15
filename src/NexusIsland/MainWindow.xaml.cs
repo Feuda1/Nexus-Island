@@ -2551,6 +2551,32 @@ public partial class MainWindow : Window
 
     private int _notificationsShown = 5;
 
+    // NOTIF-5: session-only view filter for the center (never persisted;
+    // the center always opens on "all").
+    private NotificationFilterKind _notificationFilter = NotificationFilterKind.All;
+
+    private void NotificationFilter_Click(object sender, RoutedEventArgs e)
+    {
+        if (_loadingSettings) return;
+
+        if (sender is Button { Tag: string tag }
+            && Enum.TryParse<NotificationFilterKind>(tag, out var kind)
+            && kind != _notificationFilter)
+        {
+            _notificationFilter = kind;
+            _notificationsShown = 5;
+            RefreshNotificationUi();
+        }
+    }
+
+    private void RefreshNotificationFilterChips()
+    {
+        foreach (Button button in NotificationFilterPanel.Children.OfType<Button>())
+        {
+            SetThemeButtonState(button, button.Tag as string == _notificationFilter.ToString());
+        }
+    }
+
     // NOTIF-4: session-only unread counter driving the badge on the
     // Notifications tab. Incremented in PushNotification while the center
     // page is closed; reset by ShowPage and by clear-all.
@@ -2581,8 +2607,12 @@ public partial class MainWindow : Window
     {
         NotificationList.Children.Clear();
         NotificationsClearButton.IsEnabled = _notificationsModule.Items.Count > 0;
-        var items = _notificationsModule.Items;
-        NotificationEmpty.Text = "Нет уведомлений.";
+        RefreshNotificationFilterChips();
+        // NOTIF-5: pagination counts the FILTERED view; clear-all stays global.
+        var items = NotificationFilter.Apply(_notificationsModule.Items, _notificationFilter);
+        NotificationEmpty.Text = _notificationsModule.Items.Count == 0
+            ? "Нет уведомлений."
+            : "Нет важных уведомлений.";
         NotificationEmpty.Visibility = items.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         int rendered = Math.Min(items.Count, _notificationsShown);
         DateTimeOffset now = DateTimeOffset.Now;
