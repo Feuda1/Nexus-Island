@@ -321,10 +321,15 @@ public partial class MainWindow : Window
             RefreshClipboardUi();
             // NOTIF-4: landing expanded on the center page marks it read —
             // also covers re-expanding after a collapse (no ShowPage call).
+            // NOTIF-8 review: same per-visit reset for the text query here.
             if (_currentPage == "NotificationsCard")
             {
                 _unreadNotifications = 0;
                 RefreshNotificationBadge();
+                if (!string.IsNullOrEmpty(NotificationFilterBox?.Text))
+                {
+                    NotificationFilterBox.Text = string.Empty; // TextChanged refreshes; harmless double below
+                }
             }
 
             RefreshNotificationUi();
@@ -643,10 +648,18 @@ public partial class MainWindow : Window
         _currentPage = page;
 
         // NOTIF-4: viewing the center marks everything read.
+        // NOTIF-8 review: the text query is a per-visit view (like the
+        // NOTIF-5 "opens on all" contract) — a stale typed query must not
+        // invisibly filter the next visit. Clearing the box fires
+        // TextChanged → pagination reset + refresh for free.
         if (page == "NotificationsCard")
         {
             _unreadNotifications = 0;
             RefreshNotificationBadge();
+            if (!string.IsNullOrEmpty(NotificationFilterBox?.Text))
+            {
+                NotificationFilterBox.Text = string.Empty;
+            }
         }
 
         // UPD-3: the stamp may have changed (silent check) since last show.
@@ -3252,6 +3265,20 @@ public partial class MainWindow : Window
         }
     }
 
+    // NOTIF-8: session-only text filter (never persisted, like the chips the
+    // center opens unfiltered). A new query restarts pagination at the top.
+    private void NotificationFilterText_TextChanged(object sender, TextChangedEventArgs e)
+    {
+        if (NotificationFilterBox is null) return; // during InitializeComponent
+        _notificationsShown = 5;
+        RefreshNotificationUi();
+    }
+
+    private void NotificationFilterInput_PreviewMouseDown(object sender, MouseButtonEventArgs e)
+    {
+        SetKeyboardInteractive(true); // same activation path as AiInput/SearchBox
+    }
+
     private void RefreshNotificationFilterChips()
     {
         foreach (Button button in NotificationFilterPanel.Children.OfType<Button>())
@@ -3291,11 +3318,15 @@ public partial class MainWindow : Window
         NotificationList.Children.Clear();
         NotificationsClearButton.IsEnabled = _notificationsModule.Items.Count > 0;
         RefreshNotificationFilterChips();
-        // NOTIF-5: pagination counts the FILTERED view; clear-all stays global.
-        var items = NotificationFilter.Apply(_notificationsModule.Items, _notificationFilter);
+        // NOTIF-5/8: pagination counts the FILTERED view (kind AND text);
+        // clear-all stays global regardless of either filter.
+        string query = NotificationFilterBox?.Text ?? string.Empty;
+        var items = NotificationFilter.Apply(_notificationsModule.Items, _notificationFilter, query);
         NotificationEmpty.Text = _notificationsModule.Items.Count == 0
             ? "Нет уведомлений."
-            : "Нет важных уведомлений.";
+            : !string.IsNullOrWhiteSpace(query)
+                ? "Ничего не найдено по запросу."
+                : "Нет важных уведомлений.";
         NotificationEmpty.Visibility = items.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         int rendered = Math.Min(items.Count, _notificationsShown);
         DateTimeOffset now = DateTimeOffset.Now;

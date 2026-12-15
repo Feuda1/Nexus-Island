@@ -54,4 +54,51 @@ public class NotificationFilterTests
             new[] { N(NotificationPriority.Low), N(NotificationPriority.Low) },
             NotificationFilterKind.Important));
     }
+
+    // NOTIF-8: free-text match over title OR body.
+    [Theory]
+    [InlineData(null, true)]
+    [InlineData("", true)]
+    [InlineData("   ", true)]
+    [InlineData("cpu", true)]
+    [InlineData("CPU", true)]          // case-insensitive
+    [InlineData("  cpu  ", true)]      // query trimmed
+    [InlineData("banana", false)]
+    public void MatchesText_TitleOrBody(string? query, bool expected)
+    {
+        var item = new IslandNotification("CPU warning", "load average high", NotificationPriority.Normal);
+        Assert.Equal(expected, NotificationFilter.MatchesText(item, query));
+    }
+
+    [Fact]
+    public void MatchesText_BodyOnlyHit()
+    {
+        var item = new IslandNotification("Заголовок", "тело про диск", NotificationPriority.Low);
+        Assert.True(NotificationFilter.MatchesText(item, "ДИСК")); // Cyrillic case-insensitive
+        Assert.False(NotificationFilter.MatchesText(item, "процессор"));
+    }
+
+    [Fact]
+    public void Apply_KindAndText_Combined()
+    {
+        var items = new[]
+        {
+            new IslandNotification("cpu hot", "x", NotificationPriority.Low),
+            new IslandNotification("cpu warn", "x", NotificationPriority.High),
+            new IslandNotification("disk warn", "x", NotificationPriority.High),
+        };
+
+        var result = NotificationFilter.Apply(items, NotificationFilterKind.Important, "cpu");
+
+        Assert.Equal(1, result.Count);
+        Assert.Equal("cpu warn", result[0].Title);
+    }
+
+    [Fact]
+    public void Apply_BlankQuery_TextIsNoOp()
+    {
+        var items = new[] { N(NotificationPriority.Low, "a"), N(NotificationPriority.High, "b") };
+        Assert.Equal(2, NotificationFilter.Apply(items, NotificationFilterKind.All, "  ").Count);
+        Assert.Single(NotificationFilter.Apply(items, NotificationFilterKind.Important, null));
+    }
 }

@@ -485,6 +485,16 @@
                                     <Button Content="Все" Tag="All" Click="NotificationFilter_Click" Style="{StaticResource IconButton}" Width="52" Height="24" FontSize="11" />
                                     <Button Content="Важные" Tag="Important" Click="NotificationFilter_Click" Style="{StaticResource IconButton}" Width="72" Height="24" FontSize="11" Margin="4,0,0,0" />
                                 </WrapPanel>
+                                <!-- NOTIF-8: free-text search over title/body (session-only view, like the chips) -->
+                                <Border Background="{DynamicResource CardBgBrush}" BorderBrush="{DynamicResource CardBorderBrush}"
+                                        BorderThickness="1" CornerRadius="8" Padding="8,4" Margin="0,6,0,0">
+                                    <TextBox x:Name="NotificationFilterBox" Background="Transparent" BorderThickness="0"
+                                             Foreground="{DynamicResource TextPrimaryBrush}" CaretBrush="{DynamicResource AccentBrush}"
+                                             FontFamily="{StaticResource NexusFont}" FontSize="12"
+                                             TextChanged="NotificationFilterText_TextChanged"
+                                             PreviewMouseDown="NotificationFilterInput_PreviewMouseDown"
+                                             ToolTip="Поиск по заголовку и тексту уведомлений" />
+                                </Border>
                                 <ScrollViewer MaxHeight="430" VerticalScrollBarVisibility="Auto"
                                               HorizontalScrollBarVisibility="Disabled" Margin="0,6,0,0"
                                               PreviewMouseWheel="ScrollViewer_PreviewMouseWheel">
