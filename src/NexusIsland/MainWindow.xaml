@@ -412,6 +412,7 @@
                                               Data="{StaticResource Icon.Trash}" />
                                     </Button>
                                 </Grid>
+                                <TextBlock x:Name="ClipboardStorage" Style="{StaticResource Text.Secondary}" Margin="0,2,0,0" Text="" />
                                 <Border Background="{DynamicResource ChipBgBrush}" CornerRadius="10" Padding="10,5" Margin="0,6,0,0">
                                     <Grid>
                                         <Grid.ColumnDefinitions>

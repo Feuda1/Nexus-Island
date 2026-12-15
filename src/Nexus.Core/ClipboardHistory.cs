@@ -201,3 +201,41 @@ public sealed class ClipboardHistory
         }
     }
 }
+
+/// <summary>
+/// CLIP-10: storage-usage line for the Clipboard card
+/// ("Хранилище: 12.4 MB · 200 записей"). Pure over the shell-supplied
+/// numbers (SQL SUM over the table — blob bytes included); empty when
+/// there is nothing to report (no entries), so the line hides instead of
+/// showing a meaningless "0 B".
+/// </summary>
+public static class ClipboardStorageFormatter
+{
+    public static string FormatLine(ulong totalBytes, int entryCount)
+    {
+        if (entryCount <= 0)
+        {
+            return string.Empty;
+        }
+
+        string size = ByteFormatter.Format(totalBytes);
+        return $"Хранилище: {size} · {entryCount} {Plural(entryCount, "запись", "записи", "записей")}";
+    }
+
+    private static string Plural(long n, string one, string few, string many)
+    {
+        long mod10 = n % 10;
+        long mod100 = n % 100;
+        if (mod10 == 1 && mod100 != 11)
+        {
+            return one;
+        }
+
+        if (mod10 is >= 2 and <= 4 && mod100 is not (>= 12 and <= 14))
+        {
+            return few;
+        }
+
+        return many;
+    }
+}

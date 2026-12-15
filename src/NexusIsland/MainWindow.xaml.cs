@@ -2273,6 +2273,10 @@ public partial class MainWindow : Window
     private void RefreshClipboardUi()
     {
         ClipboardList.Children.Clear();
+        // CLIP-10: storage usage line; hidden (empty) when history is empty
+        // or the aggregate query failed — never a fabricated number.
+        var (clipBytes, clipCount) = _clipboardModule.Storage.GetClipboardStorage();
+        ClipboardStorage.Text = ClipboardStorageFormatter.FormatLine(clipBytes, clipCount);
         var history = _clipboardModule.History;
         string query = ClipboardFilterBox?.Text ?? string.Empty;
         var entries = history.Filter(query);

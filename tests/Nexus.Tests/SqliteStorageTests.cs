@@ -42,6 +42,32 @@ public sealed class SqliteStorageTests : IDisposable
     }
 
     [Fact]
+    public void StorageSize_SumsTextAndBlobBytes()
+    {
+        // CLIP-10: aggregate = LENGTH(CAST(text AS BLOB)) + LENGTH(image_png) over all rows.
+        var storage = NewStorage();
+        var at = new DateTimeOffset(2026, 12, 14, 10, 30, 0, TimeSpan.FromHours(3));
+
+        Assert.Equal((0UL, 0), storage.GetClipboardStorage()); // empty DB
+
+        var entries = new[]
+        {
+            new ClipboardEntry { Text = "hello", CapturedAt = at },                       // 5 bytes
+            new ClipboardEntry { Text = "привет", CapturedAt = at.AddMinutes(-1) },     // 6 chars → 12 UTF-8 bytes in SQLite LENGTH
+            new ClipboardEntry
+            {
+                Kind = ClipboardEntryKind.Image, Text = string.Empty, CapturedAt = at.AddMinutes(-2),
+                ImagePng = new byte[] { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10 },                 // 10 blob bytes
+            },
+        };
+        Assert.True(storage.SaveClipboard(entries));
+
+        var (bytes, count) = storage.GetClipboardStorage();
+        Assert.Equal(3, count);
+        Assert.Equal(5UL + 12UL + 10UL, bytes);
+    }
+
+    [Fact]
     public void Migration_FromLegacyJson_KeepsTimestampedBackup()
     {
         var legacy = new[]

@@ -217,6 +217,43 @@ internal sealed class SqliteStorage
         return result;
     }
 
+    /// <summary>
+    /// CLIP-10: total stored bytes (UTF-8 text bytes + PNG blob bytes) and
+    /// row count, read in one aggregate query — image bytes never leave the
+    /// DB. CAST(text AS BLOB) is load-bearing: plain LENGTH(text) counts
+    /// CHARACTERS in SQLite, which would under-report Cyrillic text by 2×.
+    /// (0, 0) on any failure; the UI line simply hides.
+    /// </summary>
+    public (ulong TotalBytes, int EntryCount) GetClipboardStorage()
+    {
+        if (!EnsureCreated())
+        {
+            return (0, 0);
+        }
+
+        try
+        {
+            using var connection = Open();
+            using var cmd = connection.CreateCommand();
+            cmd.CommandText = """
+                SELECT COUNT(*),
+                       COALESCE(SUM(LENGTH(CAST(text AS BLOB))), 0) + COALESCE(SUM(LENGTH(image_png)), 0)
+                FROM clipboard_items;
+                """;
+            using var reader = cmd.ExecuteReader();
+            if (reader.Read() && !reader.IsDBNull(0) && !reader.IsDBNull(1))
+            {
+                return ((ulong)reader.GetInt64(1), (int)Math.Min(reader.GetInt64(0), int.MaxValue));
+            }
+        }
+        catch (Exception ex)
+        {
+            FileLogger.Write($"sqlite clipboard storage size failed: {ex.Message}");
+        }
+
+        return (0, 0);
+    }
+
     /// <returns>true only when the transaction committed.</returns>
     public bool SaveClipboard(IEnumerable<ClipboardEntry> entries)
     {
