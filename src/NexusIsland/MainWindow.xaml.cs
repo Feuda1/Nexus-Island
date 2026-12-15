@@ -798,6 +798,40 @@ public partial class MainWindow : Window
         RefreshPomoUi();
     }
 
+    // A11Y-2: keyboard control of the Pomodoro timer on the Focus page.
+    // The island is WS_EX_NOACTIVATE by default — SetKeyboardInteractive(true)
+    // on the card press gives it a focused surface (same mechanism as the
+    // search box); collapse restores the no-activate style as everywhere.
+    private void FocusCard_PreviewMouseDown(object sender, MouseButtonEventArgs e)
+    {
+        SetKeyboardInteractive(true);
+        FocusCard.Focus();
+    }
+
+    private void FocusCard_PreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        if (_loadingSettings) return;
+        // Modified chords (Ctrl+Space etc.) and text-editing keys stay default.
+        if (Keyboard.Modifiers != ModifierKeys.None) return;
+        // Review: only when the CARD itself holds focus — Space on a focused
+        // child button (preset chip / Сброс / Пропустить) must keep standard
+        // button activation instead of toggling the timer from tunnel phase.
+        if (!ReferenceEquals(Keyboard.FocusedElement, FocusCard)) return;
+        // Review: held-key auto-repeat must not toggle repeatedly.
+        if (e.IsRepeat) return;
+
+        if (e.Key == Key.Space || e.Key == Key.P)
+        {
+            PomoStartPause_Click(this, new RoutedEventArgs());
+            e.Handled = true;
+        }
+        else if (e.Key == Key.R)
+        {
+            PomoReset_Click(this, new RoutedEventArgs());
+            e.Handled = true;
+        }
+    }
+
     private void OnPomoTick(object? sender, EventArgs e)
     {
         DateTimeOffset now = DateTimeOffset.Now;
@@ -4043,6 +4077,9 @@ public partial class MainWindow : Window
             : _settings.DndDuringFullscreen && _fullscreenActive
                 ? "Не беспокоить в полноэкранной игре"
                 : _settings.DoNotDisturb ? "Не беспокоить включён" : "Не беспокоить";
+        // A11Y-2: short spoken name follows the effective state (the tooltip
+        // above carries the source detail for sighted users).
+        AutomationProperties.SetName(DndButton, dnd ? "Не беспокоить включён" : "Не беспокоить");
     }
 
     // ---------------------------------------------------------------- header buttons / public API

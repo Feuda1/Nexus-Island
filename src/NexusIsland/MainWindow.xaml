@@ -103,19 +103,19 @@
                               Data="{StaticResource Icon.Bell}" />
                     </Button>
                     <Button Grid.Column="3" Style="{StaticResource IconButton}" ToolTip="Режим фокуса"
-                            Click="FocusButton_Click">
+                            AutomationProperties.Name="Режим фокуса" Click="FocusButton_Click">
                         <Path Width="14" Height="14" Stretch="Uniform"
                               Stroke="{DynamicResource TextSecondaryBrush}" StrokeThickness="1.6"
                               Data="{StaticResource Icon.Focus}" />
                     </Button>
                     <Button Grid.Column="4" Style="{StaticResource IconButton}" ToolTip="Свернуть"
-                            Click="CollapseButton_Click">
+                            AutomationProperties.Name="Свернуть" Click="CollapseButton_Click">
                         <Path Width="14" Height="14" Stretch="Uniform"
                               Stroke="{DynamicResource TextSecondaryBrush}" StrokeThickness="1.6"
                               Data="{StaticResource Icon.Close}" />
                     </Button>
                     <Button Grid.Column="5" Style="{StaticResource IconButton}" ToolTip="Скрыть остров"
-                            Click="HideButton_Click">
+                            AutomationProperties.Name="Скрыть остров" Click="HideButton_Click">
                         <Path Width="14" Height="14" Stretch="Uniform"
                               Stroke="{DynamicResource TextSecondaryBrush}" StrokeThickness="1.6"
                               Data="{StaticResource Icon.EyeOff}" />
@@ -649,7 +649,10 @@
                         </Border>
 
                         <!-- Focus (WRK-1): Pomodoro timer; logic in Nexus.Core.PomodoroTimer -->
-                        <Border x:Name="FocusCard" Style="{StaticResource SectionCard}" Visibility="Collapsed">
+                        <Border x:Name="FocusCard" Style="{StaticResource SectionCard}" Visibility="Collapsed"
+                                Focusable="True" PreviewKeyDown="FocusCard_PreviewKeyDown" PreviewMouseDown="FocusCard_PreviewMouseDown"
+                                AutomationProperties.Name="Помодоро. Пробел или P — старт или пауза, R — сброс"
+                                ToolTip="Клавиши: Пробел или P — старт/пауза, R — сброс">
                             <StackPanel>
                                 <TextBlock Text="Фокус · Помодоро" Style="{StaticResource Text.Caption}"
                                            FontWeight="SemiBold" Margin="0,0,0,8" />
