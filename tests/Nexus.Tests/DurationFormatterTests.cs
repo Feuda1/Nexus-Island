@@ -75,7 +75,7 @@ public class BatteryFormatterTests
     }
 
     [Theory]
-    [InlineData(49, "")]          // beyond the 48h plausibility cap
+    [InlineData(49 * 60, "")]     // beyond the 48h plausibility cap
     [InlineData(24 * 60, "~24 ч 0 мин")]
     [InlineData(48 * 60, "~48 ч 0 мин")]
     public void AbsurdValues_AreUnknown_AtCapBoundaryStillWorks(int minutes, string expected)
