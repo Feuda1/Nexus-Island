@@ -117,6 +117,42 @@ public class ClipboardHistoryTests
     }
 
     [Fact]
+    public void ClearUnpinned_KeepsOnlyPinnedSurvivors()
+    {
+        // CLIP-11: the clear-all button drops unpinned entries; pinned ones
+        // (text AND image) must survive untouched, order intact.
+        var history = new ClipboardHistory();
+        history.Add("unpinned-old");
+        history.Add("pinned-text");
+        history.TogglePin(history.Entries[0].Id);
+        history.Add("unpinned-new");
+        history.AddImage(new byte[] { 1, 2, 3 }, "png-hash-1");
+        history.TogglePin(history.Entries[0].Id); // pin the image (newest)
+        history.Add("unpinned-top");
+
+        history.ClearUnpinned();
+
+        Assert.Equal(2, history.Entries.Count);
+        Assert.All(history.Entries, e => Assert.True(e.IsPinned));
+        Assert.Contains(history.Entries, e => e.Text == "pinned-text");
+        Assert.Contains(history.Entries, e => e.Kind == ClipboardEntryKind.Image);
+        Assert.DoesNotContain(history.Entries, e => e.Text == "unpinned-top");
+    }
+
+    [Fact]
+    public void ClearUnpinned_OnEmptyOrAllPinned_IsNoOp()
+    {
+        var history = new ClipboardHistory();
+        history.ClearUnpinned(); // must not throw on empty
+        Assert.Empty(history.Entries);
+
+        history.Add("only");
+        history.TogglePin(history.Entries[0].Id);
+        history.ClearUnpinned();
+        Assert.Single(history.Entries);
+    }
+
+    [Fact]
     public void DisplayOrder_PinnedFirst_NewestWithinGroups()
     {
         var history = new ClipboardHistory();

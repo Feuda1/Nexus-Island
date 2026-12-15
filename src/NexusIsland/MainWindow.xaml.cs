@@ -2770,8 +2770,24 @@ public partial class MainWindow : Window
 
     private void ClearClipboard_Click(object sender, RoutedEventArgs e)
     {
+        if (_loadingSettings) return;
+
+        // CLIP-11 (review of NOTIF-2 parity): persist the pinned survivors
+        // FIRST (UpsertClipboard deletes rows no longer present, in one
+        // transaction). Only on commit do we drop unpinned from memory —
+        // a failed write must not silently resurrect cleared entries at
+        // restart while the UI claimed they were gone.
+        var survivors = _clipboardModule.History.Entries.Where(en => en.IsPinned).ToList();
+        if (!_clipboardModule.Storage.UpsertClipboard(survivors))
+        {
+            FileLogger.Write("clipboard clear failed; history left unchanged");
+            RefreshClipboardUi();
+            ClipboardEmpty.Text = "Не удалось очистить историю (см. лог).";
+            ClipboardEmpty.Visibility = Visibility.Visible;
+            return;
+        }
+
         _clipboardModule.History.ClearUnpinned();
-        _clipboardModule.Save();
         RefreshClipboardUi();
     }
 
