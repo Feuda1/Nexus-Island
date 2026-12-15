@@ -233,6 +233,7 @@
                                                      Foreground="{DynamicResource AccentBrush}" Background="{DynamicResource TrackBgBrush}" BorderThickness="0" />
                                         <TextBlock Text="Сеть ↓ / ↑" Style="{StaticResource Text.Caption}" />
                                         <TextBlock x:Name="SysNetwork" Style="{StaticResource Text.Metric}" FontSize="13" Text="—" />
+                                        <TextBlock x:Name="SysNetworkAdapter" Style="{StaticResource Text.Secondary}" Text="" />
                                         <TextBlock x:Name="SysBattery" Style="{StaticResource Text.Secondary}" Margin="0,6,0,0" Text="" />
                                         <TextBlock x:Name="SysDrive" Style="{StaticResource Text.Secondary}" Text="" />
                                         <TextBlock x:Name="SysDrives" Style="{StaticResource Text.Secondary}" Text="" />

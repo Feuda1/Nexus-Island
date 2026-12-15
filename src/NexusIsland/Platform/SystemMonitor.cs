@@ -91,7 +91,10 @@ internal sealed class SystemMonitor : IDisposable
             Timestamp: DateTimeOffset.Now,
             Uptime: TimeSpan.FromMilliseconds(GetTickCount64()),
             BatteryRemaining: SampleBatteryRemaining(),
-            Drives: SampleDrives());
+            Drives: SampleDrives(),
+            // SYS-7: name of the instance the counters are bound to (set by
+            // the NET-1 probe inside SampleNetwork above); null pre-probe.
+            NetworkAdapterName: _networkInstance);
     }
 
     private double SampleCpu()

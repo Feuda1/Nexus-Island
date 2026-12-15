@@ -78,7 +78,10 @@ public sealed record SystemSnapshot(
     TimeSpan? BatteryRemaining = null,
     // SYS-6: all ready fixed drives (name + used %), fullest first.
     // Empty when drive enumeration is unavailable.
-    IReadOnlyList<DriveUsage>? Drives = null);
+    IReadOnlyList<DriveUsage>? Drives = null,
+    // SYS-7: PDH instance name of the adapter the network counters are
+    // bound to (NET-1 active pick); null/empty until the first probe lands.
+    string? NetworkAdapterName = null);
 
 /// <summary>One ready fixed drive's usage (SYS-6).</summary>
 public sealed record DriveUsage(string Name, double UsedPercent);
@@ -157,6 +160,32 @@ public static class MemoryFormatter
 
         ulong freeBytes = usedBytes <= totalBytes ? totalBytes - usedBytes : 0;
         return $"свободно {ByteFormatter.Format(freeBytes)} из {ByteFormatter.Format(totalBytes)}";
+    }
+}
+
+/// <summary>Detail line naming the active network adapter (SYS-7), bound to
+/// the same PDH instance the ↓/↑ rates are read from (NET-1): empty when
+/// no instance has been probed yet, so the line stays hidden instead of
+/// guessing. Overlong instance names (some VPN/VMware adapters) are
+/// clamped with an ellipsis to keep the System card one line tall.</summary>
+public static class NetworkAdapterFormatter
+{
+    private const int MaxNameLength = 48;
+
+    public static string FormatDetailLine(string? instanceName)
+    {
+        if (string.IsNullOrWhiteSpace(instanceName))
+        {
+            return string.Empty;
+        }
+
+        string name = instanceName.Trim();
+        if (name.Length > MaxNameLength)
+        {
+            name = name[..(MaxNameLength - 1)] + "…";
+        }
+
+        return $"Адаптер: {name}";
     }
 }
 

@@ -1125,6 +1125,8 @@ public partial class MainWindow : Window
         SysNetwork.Text = snapshot.NetworkDownMbpsLabel > 0 || snapshot.NetworkUpMbpsLabel > 0
             ? $"↓ {snapshot.NetworkDownMbpsLabel:0.0} · ↑ {snapshot.NetworkUpMbpsLabel:0.0} Mbps"
             : "—";
+        // SYS-7: which adapter those rates come from (hidden until probed).
+        SysNetworkAdapter.Text = NetworkAdapterFormatter.FormatDetailLine(snapshot.NetworkAdapterName);
 
         // SYS-4: append the runtime estimate only when the OS provided one.
         string remainingText = BatteryFormatter.FormatRemaining(snapshot.BatteryRemaining);
