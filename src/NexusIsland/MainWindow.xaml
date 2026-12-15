@@ -178,16 +178,19 @@
                                                HorizontalAlignment="Right" Text="-0:00" />
                                 </Grid>
                                 <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,4,0,2">
-                                    <Button Style="{StaticResource TransportButton}" Click="PrevButton_Click">
+                                    <Button Style="{StaticResource TransportButton}" Click="PrevButton_Click"
+                                            ToolTip="Предыдущий трек" AutomationProperties.Name="Предыдущий трек">
                                         <Path Width="16" Height="16" Stretch="Uniform" Fill="{DynamicResource TextPrimaryBrush}"
                                               Data="{StaticResource Icon.Prev}" />
                                     </Button>
                                     <Button x:Name="PlayPauseButton" Style="{StaticResource TransportButton}"
-                                            Margin="6,0" Click="PlayPauseButton_Click">
+                                            Margin="6,0" Click="PlayPauseButton_Click"
+                                            ToolTip="Воспроизвести" AutomationProperties.Name="Воспроизвести">
                                         <Path x:Name="PlayPauseIcon" Width="16" Height="16" Stretch="Uniform"
                                               Fill="{DynamicResource TextPrimaryBrush}" Data="{StaticResource Icon.Play}" />
                                     </Button>
-                                    <Button Style="{StaticResource TransportButton}" Click="NextButton_Click">
+                                    <Button Style="{StaticResource TransportButton}" Click="NextButton_Click"
+                                            ToolTip="Следующий трек" AutomationProperties.Name="Следующий трек">
                                         <Path Width="16" Height="16" Stretch="Uniform" Fill="{DynamicResource TextPrimaryBrush}"
                                               Data="{StaticResource Icon.Next}" />
                                     </Button>
@@ -198,7 +201,8 @@
                                         <ColumnDefinition Width="*" />
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
-                                    <Button Grid.Column="0" Style="{StaticResource IconButton}" Click="MuteButton_Click">
+                                    <Button x:Name="MuteButton" Grid.Column="0" Style="{StaticResource IconButton}" Click="MuteButton_Click"
+                                            ToolTip="Выключить звук" AutomationProperties.Name="Выключить звук">
                                         <Path x:Name="VolumeIcon" Width="15" Height="15" Stretch="Uniform"
                                               Stroke="{DynamicResource TextSecondaryBrush}" StrokeThickness="1.6"
                                               Data="{StaticResource Icon.Volume}" />

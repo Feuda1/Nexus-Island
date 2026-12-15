@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Text;
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Interop;
@@ -1459,6 +1460,8 @@ public partial class MainWindow : Window
             MediaDuration.Text = "-0:00";
             IdleMediaText.Text = string.Empty;
             PlayPauseIcon.Data = (Geometry)FindResource("Icon.Play");
+            AutomationProperties.SetName(PlayPauseButton, "Воспроизвести"); // A11Y-1: icon-only needs a spoken name
+            PlayPauseButton.ToolTip = "Воспроизвести";
             return;
         }
 
@@ -1482,6 +1485,8 @@ public partial class MainWindow : Window
         MediaPosition.Text = MediaTimeFormatter.Format(position);
         MediaDuration.Text = MediaTimeFormatter.FormatRemaining(media.Duration, position);
         PlayPauseIcon.Data = (Geometry)FindResource(media.IsPlaying ? "Icon.Pause" : "Icon.Play");
+        AutomationProperties.SetName(PlayPauseButton, media.IsPlaying ? "Пауза" : "Воспроизвести"); // A11Y-1
+        PlayPauseButton.ToolTip = media.IsPlaying ? "Пауза" : "Воспроизвести";
 
         if (media.AlbumArtPng is { Length: > 0 } art)
         {
@@ -1561,6 +1566,9 @@ public partial class MainWindow : Window
             }
 
             VolumeIcon.Data = (Geometry)FindResource(muted == true ? "Icon.Mute" : "Icon.Volume");
+            // A11Y-1: spoken name follows the toggle state (action, not state).
+            AutomationProperties.SetName(MuteButton, muted == true ? "Включить звук" : "Выключить звук");
+            MuteButton.ToolTip = muted == true ? "Включить звук" : "Выключить звук";
         }
         finally
         {
@@ -1579,6 +1587,8 @@ public partial class MainWindow : Window
         {
             AudioVolume.SetMute(false);
             VolumeIcon.Data = (Geometry)FindResource("Icon.Volume");
+            AutomationProperties.SetName(MuteButton, "Выключить звук"); // A11Y-1 (unmuted via slider)
+            MuteButton.ToolTip = "Выключить звук";
         }
     }
 
@@ -1587,6 +1597,8 @@ public partial class MainWindow : Window
         bool currentlyMuted = AudioVolume.GetMute() ?? false;
         AudioVolume.SetMute(!currentlyMuted);
         VolumeIcon.Data = (Geometry)FindResource(currentlyMuted ? "Icon.Volume" : "Icon.Mute");
+        AutomationProperties.SetName(MuteButton, currentlyMuted ? "Выключить звук" : "Включить звук"); // A11Y-1
+        MuteButton.ToolTip = currentlyMuted ? "Выключить звук" : "Включить звук";
     }
 
     // ---------------------------------------------------------------- development (DEV-1)
