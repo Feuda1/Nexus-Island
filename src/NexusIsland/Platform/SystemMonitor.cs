@@ -417,34 +417,95 @@ internal sealed class SystemMonitor : IDisposable
     private static readonly TimeSpan TopCpuMinInterval = TimeSpan.FromSeconds(2);
 
     /// <summary>
-    /// Busiest process by CPU% over the last sampling window (SYS-9):
-    /// per-pid TotalProcessorTime deltas / (wall × cores) — Task-Manager
-    /// convention (100% = the whole machine). First call only stamps the
-    /// baseline and returns null; calls inside the window return the
-    /// cached winner. UI-thread only (called from the render tick), so the
-    /// stamp dictionary needs no lock. Best-effort: any failure → null.
+    /// SYS-12: ONE enumeration producing both rankings the System card
+    /// shows — top-by-memory (working set) and top-by-CPU% over the sampler
+    /// window (SYS-9 semantics unchanged: per-pid TotalProcessorTime deltas
+    /// / (wall × cores), Task-Manager convention; first call only stamps
+    /// the baseline → CPU winner null; inside-window calls return the
+    /// cached CPU winner while memory still refreshes).
+    /// Memory reads share the candidate filter with CPU: excluded
+    /// pseudo-processes and processes whose name/WS reads fail are skipped
+    /// for BOTH rankings (deliberate delta vs the old unfiltered memory top —
+    /// kernel pseudo-processes like Memory Compression/System are not
+    /// actionable user apps).
+    /// UI-thread only (render tick), so stamps need no lock. Best-effort.
     /// </summary>
-    public ProcessInfo? TopCpuProcess()
+    public (IReadOnlyList<ProcessInfo> ByMemory, ProcessInfo? ByCpu) SampleTopProcesses(int count = 3)
     {
+        ProcessInfo? bestCpu = null;
+        var memTop = new List<ProcessInfo>(Math.Max(0, count));
         try
         {
             DateTime now = DateTime.UtcNow;
-            if (_procCpuStampedAt != DateTime.MinValue && now - _procCpuStampedAt < TopCpuMinInterval)
+            bool windowReady = _procCpuStampedAt == DateTime.MinValue
+                || now - _procCpuStampedAt >= TopCpuMinInterval;
+            if (!windowReady)
             {
-                return _lastTopCpu;
+                bestCpu = _lastTopCpu; // cached winner; memory below still refreshes
             }
 
             double elapsedTicks = (now - _procCpuStampedAt).Ticks;
-            bool haveBaseline = _procCpuStamps.Count > 0 && elapsedTicks > 0;
-            var nextStamps = new Dictionary<int, long>();
-            ProcessInfo? best = null;
+            bool haveBaseline = windowReady && _procCpuStamps.Count > 0 && elapsedTicks > 0;
+            var nextStamps = windowReady ? new Dictionary<int, long>() : _procCpuStamps;
+
             foreach (var p in Process.GetProcesses())
             {
                 try
                 {
                     int pid = p.Id;
-                    long ticks = p.TotalProcessorTime.Ticks;
-                    nextStamps[pid] = ticks; // stamp FIRST: a later name/ws failure must not lose the baseline
+                    string name;
+                    ulong ws;
+                    try
+                    {
+                        name = p.ProcessName;
+                        if (TopCpuFormatter.IsExcluded(name))
+                        {
+                            // Excluded pseudo-processes (idle/system): neither
+                            // ranked nor stamped — a stamp would never be used.
+                            continue;
+                        }
+
+                        ws = (ulong)Math.Max(0, p.WorkingSet64);
+                    }
+                    catch
+                    {
+                        continue; // exited between enumeration and reads
+                    }
+
+                    // Memory top: keep the best `count` by WS (insertion into
+                    // a ≤3 list beats allocating a full sorted copy).
+                    if (count > 0)
+                    {
+                        int insertAt = memTop.FindIndex(m => ws > m.WorkingSetBytes);
+                        if (insertAt < 0 && memTop.Count >= count)
+                        {
+                            // full and not better than the worst kept entry
+                        }
+                        else
+                        {
+                            if (insertAt < 0) insertAt = memTop.Count;
+                            memTop.Insert(insertAt, new ProcessInfo(name, 0, ws));
+                            if (memTop.Count > count) memTop.RemoveAt(memTop.Count - 1);
+                        }
+                    }
+
+                    if (!windowReady)
+                    {
+                        continue; // CPU window handled by cache stamp; no stamp reads now
+                    }
+
+                    long ticks;
+                    try
+                    {
+                        ticks = p.TotalProcessorTime.Ticks;
+                    }
+                    catch
+                    {
+                        continue;
+                    }
+
+                    nextStamps[pid] = ticks; // stamp FIRST (name/ws already read above)
+
                     if (!haveBaseline || !_procCpuStamps.TryGetValue(pid, out long prev))
                     {
                         continue;
@@ -456,78 +517,42 @@ internal sealed class SystemMonitor : IDisposable
                         pct = 0; // counter reset / pid reuse guard
                     }
 
-                    if (best is not null && pct < best.CpuPercent)
+                    if (bestCpu is not null && pct < bestCpu.CpuPercent)
                     {
-                        continue; // cannot win or tie — skip the pricier reads
-                    }
-
-                    string name;
-                    ulong ws;
-                    try
-                    {
-                        name = p.ProcessName;
-                        if (TopCpuFormatter.IsExcluded(name))
-                        {
-                            continue; // excluded BEFORE argmax (review): never mask the runner-up
-                        }
-
-                        ws = (ulong)Math.Max(0, p.WorkingSet64);
-                    }
-                    catch
-                    {
-                        continue; // stamped above; just not a candidate this window
+                        continue; // cannot win or tie — name/ws already have them anyway
                     }
 
                     // Lexicographic (pct, ws, name) — same tie-break as the Core picker.
-                    if (best is null
-                        || pct > best.CpuPercent
-                        || (pct == best.CpuPercent && ws > best.WorkingSetBytes)
-                        || (pct == best.CpuPercent && ws == best.WorkingSetBytes
-                            && string.Compare(name, best.Name, StringComparison.OrdinalIgnoreCase) < 0))
+                    if (bestCpu is null
+                        || pct > bestCpu.CpuPercent
+                        || (pct == bestCpu.CpuPercent && ws > bestCpu.WorkingSetBytes)
+                        || (pct == bestCpu.CpuPercent && ws == bestCpu.WorkingSetBytes
+                            && string.Compare(name, bestCpu.Name, StringComparison.OrdinalIgnoreCase) < 0))
                     {
-                        best = new ProcessInfo(name, pct, ws);
+                        bestCpu = new ProcessInfo(name, pct, ws);
                     }
                 }
                 catch { /* process exited mid-enumeration */ }
                 finally { p.Dispose(); }
             }
 
-            _procCpuStamps.Clear();
-            foreach (var (pid, ticks) in nextStamps)
+            if (windowReady)
             {
-                _procCpuStamps[pid] = ticks;
+                _procCpuStamps.Clear();
+                foreach (var (pid, ticks) in nextStamps)
+                {
+                    _procCpuStamps[pid] = ticks;
+                }
+
+                _procCpuStampedAt = now;
+                _lastTopCpu = bestCpu;
             }
 
-            _procCpuStampedAt = now;
-            _lastTopCpu = best;
-            return best;
+            return (memTop, bestCpu);
         }
         catch
         {
-            return null;
-        }
-    }
-
-    /// <summary>Top processes by working set (best-effort; CPU% per process is expensive).</summary>
-    public IReadOnlyList<ProcessInfo> TopProcesses(int count = 5)
-    {
-        try
-        {
-            return Process.GetProcesses()
-                .Select(p =>
-                {
-                    try { return new ProcessInfo(p.ProcessName, 0, (ulong)Math.Max(0, p.WorkingSet64)); }
-                    catch { return null; }
-                })
-                .Where(p => p is not null)
-                .OrderByDescending(p => p!.WorkingSetBytes)
-                .Take(count)
-                .Select(p => p!)
-                .ToList();
-        }
-        catch
-        {
-            return Array.Empty<ProcessInfo>();
+            return (memTop, bestCpu);
         }
     }
 

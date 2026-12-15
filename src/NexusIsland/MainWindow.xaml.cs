@@ -1205,12 +1205,13 @@ public partial class MainWindow : Window
             ? $"Работает: {uptimeText}"
             : string.Empty;
 
-        var top = _systemModule.Monitor.TopProcesses(3);
-        SysTop.Text = top.Count > 0
-            ? "Топ по памяти: " + string.Join(" · ", top.Select(p => $"{p.Name} {ByteFormatter.Format(p.WorkingSetBytes)}"))
+        // SYS-12: both rankings from ONE enumeration (was two GetProcesses passes).
+        var (topMemory, topCpu) = _systemModule.Monitor.SampleTopProcesses(3);
+        SysTop.Text = topMemory.Count > 0
+            ? "Топ по памяти: " + string.Join(" · ", topMemory.Select(p => $"{p.Name} {ByteFormatter.Format(p.WorkingSetBytes)}"))
             : string.Empty;
         // SYS-9: busiest process by sampled CPU% (empty below 1% / unknown).
-        SysCpuTop.Text = TopCpuFormatter.FormatTopCpuLine(_systemModule.Monitor.TopCpuProcess());
+        SysCpuTop.Text = TopCpuFormatter.FormatTopCpuLine(topCpu);
     }
 
     // ---------------------------------------------------------------- media
