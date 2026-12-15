@@ -2344,11 +2344,14 @@ public partial class MainWindow : Window
         NotificationEmpty.Text = "Нет уведомлений.";
         NotificationEmpty.Visibility = items.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         int rendered = Math.Min(items.Count, _notificationsShown);
+        DateTimeOffset now = DateTimeOffset.Now;
         foreach (var item in items.Take(rendered))
         {
             NotificationList.Children.Add(new TextBlock
             {
-                Text = $"{item.Timestamp:HH:mm}  {item.Title} — {item.Body}",
+                // PER-2: relative age instead of a bare HH:mm — rows from
+                // earlier days used to be indistinguishable from today's.
+                Text = $"{RelativeTime.Format(item.Timestamp, now)}  {item.Title} — {item.Body}",
                 Style = (Style)FindResource("Text.Secondary"),
                 TextTrimming = TextTrimming.CharacterEllipsis,
                 MaxWidth = 380,
