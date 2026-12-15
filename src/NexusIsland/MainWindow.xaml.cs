@@ -1599,7 +1599,31 @@ public partial class MainWindow : Window
             _aiSessionAnswerChars += answerText.Length;
         }
 
-        AiStatsText.Text = $"За сессию: запросов {_aiSessionRequests} · ответов {_aiSessionAnswers} · символов {_aiSessionAnswerChars}";
+        AiStatsText.Text =
+            $"За сессию: {_aiSessionRequests} {Plural(_aiSessionRequests, "запрос", "запроса", "запросов")} · " +
+            $"{_aiSessionAnswers} {Plural(_aiSessionAnswers, "ответ", "ответа", "ответов")} · " +
+            $"{_aiSessionAnswerChars} {Plural(_aiSessionAnswerChars, "символ", "символа", "символов")}";
+        AiStatsText.Visibility = Visibility.Visible;
+    }
+
+    /// <summary>Russian plural form picker (same rule as
+    /// ForegroundLabel's private helper; kept local to avoid widening
+    /// Core API for a display string).</summary>
+    private static string Plural(long n, string one, string few, string many)
+    {
+        long mod10 = n % 10;
+        long mod100 = n % 100;
+        if (mod10 == 1 && mod100 != 11)
+        {
+            return one;
+        }
+
+        if (mod10 is >= 2 and <= 4 && mod100 is not (>= 12 and <= 14))
+        {
+            return few;
+        }
+
+        return many;
     }
 
     private async void AiAsk_Click(object sender, RoutedEventArgs e)
@@ -1732,20 +1756,6 @@ public partial class MainWindow : Window
         }
         finally
         {
-            // SRV-3: every ask that reached the stream counts as a request;
-            // _aiLastAnswerText holds the visible answer (full or partial)
-            // for answer/char accounting, "" for empty/error-only outcomes.
-            // Guarded (SRV-3 review): a stats failure must never skip the
-            // control restore below — frozen buttons would wedge the page.
-            try
-            {
-                RecordAiSessionAsk(_aiLastAnswerText);
-            }
-            catch (Exception ex)
-            {
-                FileLogger.Write($"ai session stats failed: {ex.Message}");
-            }
-
             AiAskButton.IsEnabled = true;
             AiPresetPanel.IsEnabled = true;
             AiHistoryCheckBox.IsEnabled = true;
@@ -1758,6 +1768,23 @@ public partial class MainWindow : Window
             }
 
             cts.Dispose();
+
+            // SRV-3 (review follow-up): recorded LAST, after the control
+            // restore, so even an unguarded failure could not wedge the
+            // page. Boundary, stated plainly: asks that entered this
+            // try/streaming block count as requests — including the
+            // mid-try key-validation ArgumentException — while the
+            // pre-flight invalid-config return above does not (it never
+            // reached the endpoint layer). _aiLastAnswerText holds the
+            // visible answer (full or partial); "" = request only.
+            try
+            {
+                RecordAiSessionAsk(_aiLastAnswerText);
+            }
+            catch (Exception ex)
+            {
+                FileLogger.Write($"ai session stats failed: {ex.Message}");
+            }
         }
     }
 

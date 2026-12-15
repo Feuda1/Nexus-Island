@@ -365,7 +365,7 @@
                                             Style="{StaticResource IconButton}" Width="140" Height="28" Margin="8,0,0,0" />
                                 </StackPanel>
                                 <TextBlock x:Name="AiStatsText" Style="{StaticResource Text.Caption}" Margin="0,6,0,0"
-                                           Text="" />
+                                           Text="" Visibility="Collapsed" />
                                 <TextBlock x:Name="AiAnswer" Style="{StaticResource Text.Body}" Margin="0,8,0,0"
                                            TextWrapping="Wrap" Text="" />
                             </StackPanel>
