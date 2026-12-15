@@ -129,7 +129,7 @@
                     <Button Content="AI" Tag="AiCard" Click="PageNav_Click" Style="{StaticResource IconButton}" Width="34" Height="24" FontSize="11" Margin="4,0,0,0" />
                     <Button Content="Поиск" Tag="LauncherCard" Click="PageNav_Click" Style="{StaticResource IconButton}" Width="56" Height="24" FontSize="11" Margin="4,0,0,0" />
                     <Button Content="Буфер" Tag="ClipboardCard" Click="PageNav_Click" Style="{StaticResource IconButton}" Width="58" Height="24" FontSize="11" Margin="4,0,0,0" />
-                    <Button Content="Уведомл." Tag="NotificationsCard" Click="PageNav_Click" Style="{StaticResource IconButton}" Width="68" Height="24" FontSize="11" Margin="4,0,0,0" />
+                    <Button x:Name="NotificationsTabButton" Content="Уведомл." Tag="NotificationsCard" Click="PageNav_Click" Style="{StaticResource IconButton}" MinWidth="68" Height="24" FontSize="11" Margin="4,0,0,0" />
                     <Button Content="Настройки" Tag="SettingsCard" Click="PageNav_Click" Style="{StaticResource IconButton}" Width="80" Height="24" FontSize="11" Margin="4,0,0,0" />
                     <Button Content="Обновления" Tag="UpdatesCard" Click="PageNav_Click" Style="{StaticResource IconButton}" Width="86" Height="24" FontSize="11" Margin="4,0,0,0" />
                     <Button Content="Фокус" Tag="FocusCard" Click="PageNav_Click" Style="{StaticResource IconButton}" Width="56" Height="24" FontSize="11" Margin="4,0,0,0" />

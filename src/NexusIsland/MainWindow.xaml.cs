@@ -282,6 +282,14 @@ public partial class MainWindow : Window
             RefreshVolumeUi();
             RefreshLauncherUi(SearchBox.Text);
             RefreshClipboardUi();
+            // NOTIF-4: landing expanded on the center page marks it read —
+            // also covers re-expanding after a collapse (no ShowPage call).
+            if (_currentPage == "NotificationsCard")
+            {
+                _unreadNotifications = 0;
+                RefreshNotificationBadge();
+            }
+
             RefreshNotificationUi();
         }
 
@@ -500,6 +508,14 @@ public partial class MainWindow : Window
         }
 
         _currentPage = page;
+
+        // NOTIF-4: viewing the center marks everything read.
+        if (page == "NotificationsCard")
+        {
+            _unreadNotifications = 0;
+            RefreshNotificationBadge();
+        }
+
         foreach (string name in PageNames)
         {
             if (FindName(name) is FrameworkElement element)
@@ -2330,6 +2346,19 @@ public partial class MainWindow : Window
 
         Dispatcher.InvokeAsync(() =>
         {
+            // NOTIF-4: a persisted entry is unread unless the center page is
+            // being viewed right now (expanded on NotificationsCard) —
+            // ShowPage/SetState reset the counter then. Transient
+            // (persist:false) hints never count, and the counter is capped
+            // at the visible list size so entries evicted by the 30-cap
+            // cannot inflate the badge past what the center actually holds.
+            bool viewingCenter = _state == IslandState.Expanded && _currentPage == "NotificationsCard";
+            if (persist && !viewingCenter)
+            {
+                _unreadNotifications = Math.Min(_unreadNotifications + 1, _notificationsModule.Items.Count);
+            }
+
+            RefreshNotificationBadge();
             RefreshNotificationUi();
             if (!EffectiveDoNotDisturb && priority != NotificationPriority.Low
                 && _state is IslandState.Idle or IslandState.Hover or IslandState.Focus)
@@ -2358,10 +2387,32 @@ public partial class MainWindow : Window
 
         _notificationsModule.Items.Clear();
         _notificationsShown = 5;
+        _unreadNotifications = 0;
+        RefreshNotificationBadge();
         RefreshNotificationUi();
     }
 
     private int _notificationsShown = 5;
+
+    // NOTIF-4: session-only unread counter driving the badge on the
+    // Notifications tab. Incremented in PushNotification while the center
+    // page is closed; reset by ShowPage and by clear-all.
+    private long _unreadNotifications;
+
+    private const string NotificationsTabBaseLabel = "Уведомл.";
+
+    private void RefreshNotificationBadge()
+    {
+        if (NotificationsTabButton is null)
+        {
+            return;
+        }
+
+        string badge = NotificationBadge.Format(_unreadNotifications);
+        NotificationsTabButton.Content = badge.Length == 0
+            ? NotificationsTabBaseLabel
+            : $"{NotificationsTabBaseLabel} · {badge}";
+    }
 
     private void NotificationsMore_Click(object sender, RoutedEventArgs e)
     {
