@@ -1848,6 +1848,8 @@ public partial class MainWindow : Window
 
         _conversation?.Clear();
         _aiLastAnswerText = string.Empty;
+        _aiLastPrompt = string.Empty; // AI-4: no dialog, no retry source
+        AiRetryButton.Visibility = Visibility.Collapsed;
         AiAnswer.Text = "Диалог очищен.";
     }
 
@@ -2146,6 +2148,8 @@ public partial class MainWindow : Window
         }
 
         AiPromptBox.Clear(); // AI-5: the prompt is captured; the box starts empty for the next turn
+        _aiLastPrompt = prompt; // AI-4: retry source — kept until a new ask replaces it
+        AiRetryButton.Visibility = Visibility.Collapsed;
         PersistAiEndpointFromUi();
 
         AiChatConfig config;
@@ -2156,6 +2160,11 @@ public partial class MainWindow : Window
         catch (ArgumentException ex)
         {
             AiAnswer.Text = $"Некорректная конфигурация AI: {ex.Message}";
+            // AI-6 review: the prompt was already captured+cared from the box —
+            // arm Retry so "fix the model/endpoint, press Retry" works here too
+            // (the streaming finally never runs on this early return). SRV-3
+            // boundary untouched: pre-flight still does not count as a request.
+            AiRetryButton.Visibility = Visibility.Visible;
             return;
         }
 
@@ -2174,6 +2183,7 @@ public partial class MainWindow : Window
         _aiLastAnswerText = string.Empty; // previous answer no longer copyable mid-stream
 
         var buffer = new StringBuilder();
+        bool askFailed = false; // AI-4: any catch arms the Retry button in finally
         var throttle = Stopwatch.StartNew();
         try
         {
@@ -2241,16 +2251,19 @@ public partial class MainWindow : Window
         }
         catch (OperationCanceledException) when (cts.IsCancellationRequested)
         {
+            askFailed = true;
             AiAnswer.Text = buffer.Length == 0 ? "Запрос отменён." : buffer.ToString() + "\n[остановлено]";
             _aiLastAnswerText = buffer.ToString();
         }
         catch (AiChatException ex)
         {
+            askFailed = true;
             AiAnswer.Text = buffer.Length == 0 ? ex.Message : buffer.ToString() + $"\n[ошибка: {ex.Message}]";
             _aiLastAnswerText = buffer.ToString();
         }
         catch (ArgumentException ex)
         {
+            askFailed = true;
             // E.g. a previously stored key with characters invalid for Bearer:
             // the message is key-free by construction, so show it directly.
             // SRV-3 review: _aiLastAnswerText deliberately stays "" here —
@@ -2260,6 +2273,7 @@ public partial class MainWindow : Window
         }
         catch (Exception ex)
         {
+            askFailed = true;
             FileLogger.Write($"ai ask failed: {ex.Message}");
             AiAnswer.Text = buffer.Length == 0 ? "Ошибка запроса к AI. Подробности в логе." : buffer.ToString();
             _aiLastAnswerText = buffer.ToString();
@@ -2272,6 +2286,11 @@ public partial class MainWindow : Window
             AiClearButton.IsEnabled = true;
             AiCopyButton.IsEnabled = true;
             AiCancelButton.Visibility = Visibility.Collapsed;
+            // AI-4: Retry appears only after a failed/cancelled attempt with a
+            // captured prompt; a fresh ask hides it again at capture time.
+            AiRetryButton.Visibility = askFailed && !string.IsNullOrWhiteSpace(_aiLastPrompt)
+                ? Visibility.Visible
+                : Visibility.Collapsed;
             if (ReferenceEquals(_aiStreamCts, cts))
             {
                 _aiStreamCts = null;
@@ -2310,6 +2329,30 @@ public partial class MainWindow : Window
     /// clear. The copy button copies this — never the shared status label,
     /// whose occupants (hints, errors, "Диалог очищен.") are not answers.</summary>
     private string _aiLastAnswerText = string.Empty;
+
+    /// <summary>AI-4: last prompt actually sent (retry source). Session-only
+    /// by design — like the answer text, it never persists across restarts.</summary>
+    private string _aiLastPrompt = string.Empty;
+
+    /// <summary>AI-4: re-sends the last prompt through the normal ask path
+    /// (the prompt box refill is only the capture mechanism — AiAsk_Click
+    /// reads and clears it synchronously, so no draft of the user's is ever
+    /// shown mid-retry). Failure paths of the previous attempt re-arm the
+    /// button via AiAsk_Click's finally (or the pre-flight config catch);
+    /// cancelled/partial attempts were never persisted to the dialog, so a
+    /// retry cannot duplicate a turn — success persists the pair exactly
+    /// once, as any ask does.</summary>
+    private void AiRetry_Click(object sender, RoutedEventArgs e)
+    {
+        if (_loadingSettings) return;
+        if (string.IsNullOrWhiteSpace(_aiLastPrompt)) return;
+        // AI-6 review (latent hardening): never re-enter mid-stream — a second
+        // ask would overwrite _aiStreamCts and race the shared answer state.
+        // Unreachable today (Retry is collapsed while streaming), cheap insurance.
+        if (_aiStreamCts is not null) return;
+        AiPromptBox.Text = _aiLastPrompt; // capture mechanism only — AiAsk_Click reads then clears synchronously; no repaint intervenes (review honesty fix)
+        AiAsk_Click(this, new RoutedEventArgs());
+    }
 
     /// <summary>Copies the last answer to the clipboard (AI-4). The island's
     /// own clipboard poll would otherwise re-capture it into history, so the
