@@ -68,6 +68,60 @@ public sealed class SqliteStorageTests : IDisposable
     }
 
     [Fact]
+    public void DeleteNotification_RemovesExactlyOneRow()
+    {
+        // NOTIF-7: single-row delete by stored triple; duplicates lose one copy.
+        var storage = NewStorage();
+        var at = new DateTimeOffset(2026, 12, 14, 10, 30, 0, TimeSpan.FromHours(3));
+        var a = new IslandNotification("A", "first", NotificationPriority.Normal, at);
+        var b = new IslandNotification("B", "second", NotificationPriority.High, at.AddMinutes(-1));
+        var aDup = new IslandNotification("A", "first", NotificationPriority.Normal, at); // exact re-append
+
+        Assert.True(storage.AppendNotification(a));
+        Assert.True(storage.AppendNotification(b));
+        Assert.True(storage.AppendNotification(aDup));
+        Assert.Equal(3, storage.LoadNotifications().Count);
+
+        Assert.True(storage.DeleteNotification(a));
+        var after = storage.LoadNotifications();
+        Assert.Equal(2, after.Count);
+        Assert.Contains(after, n => n.Title == "A"); // one duplicate survives
+        Assert.Contains(after, n => n.Title == "B");
+
+        Assert.True(storage.DeleteNotification(b));
+        Assert.Single(storage.LoadNotifications());
+    }
+
+    [Fact]
+    public void DeleteNotification_LoadedInstanceRoundTrips()
+    {
+        // NOTIF-7 main path (review): append → LoadNotifications reloads the
+        // row (created_at parsed back) → delete the LOADED instance must
+        // still match the stored triple byte-for-byte ("O" re-serialization).
+        var storage = NewStorage();
+        var at = new DateTimeOffset(2026, 12, 14, 10, 30, 0, TimeSpan.FromHours(3))
+            .AddTicks(1234567); // fractional ticks stress the "O" round-trip
+        var item = new IslandNotification("RT", "round trip", NotificationPriority.High, at);
+        Assert.True(storage.AppendNotification(item));
+
+        var loaded = Assert.Single(storage.LoadNotifications());
+        Assert.True(storage.DeleteNotification(loaded));
+        Assert.Empty(storage.LoadNotifications());
+    }
+
+    [Fact]
+    public void DeleteNotification_NeverPersisted_IsCommittedNoOp()
+    {
+        // Transient welcome-style items were never appended: zero rows
+        // matched, but the desired end state holds — success, no throw.
+        var storage = NewStorage();
+        var ghost = new IslandNotification("ghost", "never saved", NotificationPriority.Low,
+            new DateTimeOffset(2026, 12, 14, 10, 30, 0, TimeSpan.FromHours(3)));
+        Assert.True(storage.DeleteNotification(ghost));
+        Assert.Empty(storage.LoadNotifications());
+    }
+
+    [Fact]
     public void Migration_FromLegacyJson_KeepsTimestampedBackup()
     {
         var legacy = new[]

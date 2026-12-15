@@ -81,6 +81,12 @@ internal sealed class NotificationsModule : IIslandModule
 {
     public List<IslandNotification> Items { get; } = new();
 
+    /// <summary>NOTIF-7: removes one occurrence. IslandNotification is a
+    /// record, so removal is by VALUE equality (first equal copy goes) —
+    /// indistinguishable for the user and for the DB triple match. False
+    /// when already gone (cap-trimmed concurrently); benign.</summary>
+    public bool Remove(IslandNotification item) => Items.Remove(item);
+
     public ModuleManifest Manifest { get; } = new(
         "nexus.notifications", "Notification Center", "0.1.0",
         "Internal Nexus notifications with history and Do Not Disturb.",

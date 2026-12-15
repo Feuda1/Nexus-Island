@@ -2625,6 +2625,51 @@ public partial class MainWindow : Window
         });
     }
 
+    // NOTIF-7: × glyph for row dismiss. SetResourceReference (not a
+    // FindResource snapshot) so the stroke repaints on theme switch —
+    // same defect class as the NOTIF-6 priority dot.
+    private WpfPath CreateDismissIconPath()
+    {
+        var path = new WpfPath
+        {
+            Width = 10,
+            Height = 10,
+            Stretch = Stretch.Uniform,
+            StrokeThickness = 1.8,
+            Data = (Geometry)FindResource("Icon.Close"),
+        };
+        path.SetResourceReference(WpfPath.StrokeProperty, "TextTertiaryBrush");
+        return path;
+    }
+
+    /// <summary>NOTIF-7: dismisses one notification — DB first (same contract
+    /// as clear-all), memory only on committed success. A transient
+    /// (never-persisted) item deletes zero DB rows and still succeeds.
+    /// The unread counter needs no adjustment here: dismissing is only
+    /// possible while viewing the center, which already reset it to 0
+    /// (NOTIF-4) — review catch, the decrement was dead code.</summary>
+    private void NotificationDismiss_Click(object sender, RoutedEventArgs e)
+    {
+        if (_loadingSettings) return;
+
+        if (sender is not Button { Tag: IslandNotification item })
+        {
+            return;
+        }
+
+        if (!Db.DeleteNotification(item))
+        {
+            FileLogger.Write("notification dismiss failed; list left unchanged");
+            RefreshNotificationUi();
+            NotificationEmpty.Text = "Не удалось убрать (см. лог).";
+            NotificationEmpty.Visibility = Visibility.Visible;
+            return;
+        }
+
+        _notificationsModule.Remove(item);
+        RefreshNotificationUi();
+    }
+
     /// <summary>Clears the notification center (NOTIF-2): DB first, memory only
     /// on committed success. On failure the in-memory list is left untouched —
     /// it already matches the DB for persisted items, and a reload could not
@@ -2725,6 +2770,7 @@ public partial class MainWindow : Window
             var row = new Grid { Margin = new Thickness(0, 0, 0, 4) };
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(14) });
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(20) });
             var dot = new Ellipse
             {
                 Width = 6,
@@ -2752,6 +2798,19 @@ public partial class MainWindow : Window
             };
             Grid.SetColumn(text, 1);
             row.Children.Add(text);
+            // NOTIF-7: per-row dismiss (×). IconButton fixes 28px — override to 18.
+            var dismiss = new Button
+            {
+                Tag = item,
+                Style = (Style)FindResource("IconButton"),
+                Width = 18,
+                Height = 18,
+                ToolTip = "Убрать уведомление",
+                Content = CreateDismissIconPath(),
+            };
+            dismiss.Click += NotificationDismiss_Click;
+            Grid.SetColumn(dismiss, 2);
+            row.Children.Add(dismiss);
             NotificationList.Children.Add(row);
         }
 

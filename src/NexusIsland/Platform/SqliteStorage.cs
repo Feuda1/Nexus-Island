@@ -492,6 +492,51 @@ internal sealed class SqliteStorage
         }
     }
 
+    /// <summary>
+    /// NOTIF-7: deletes ONE persisted notification. Rows carry no stable id
+    /// in the model, so identity is the stored triple (created_at, title,
+    /// body) — exactly what AppendNotification wrote — limited to a single
+    /// row so exact duplicates lose only one copy. Zero matched rows (a
+    /// transient, never-persisted item) still counts as committed: the
+    /// desired end state — "this notification is not in the DB" — holds.
+    /// </summary>
+    public bool DeleteNotification(IslandNotification notification)
+    {
+        if (!EnsureCreated()) return false;
+        try
+        {
+            using var connection = Open();
+            using var cmd = connection.CreateCommand();
+            cmd.CommandText = """
+                DELETE FROM notifications
+                WHERE id IN (SELECT id FROM notifications
+                             WHERE created_at = $at AND title = $title AND body = $body
+                             ORDER BY id DESC LIMIT 1);
+                """;
+            cmd.Parameters.AddWithValue("$title", notification.Title);
+            cmd.Parameters.AddWithValue("$body", notification.Body);
+            cmd.Parameters.AddWithValue("$at", notification.Timestamp.ToString("O", CultureInfo.InvariantCulture));
+            int deleted = cmd.ExecuteNonQuery();
+            if (deleted == 0)
+            {
+                // Zero rows: either a transient item (legitimate — nothing was
+                // persisted) or a triple mismatch (corrupt created_at that
+                // LoadNotifications replaced with Now, or a future write-format
+                // change). Log it: the row would silently resurrect on restart.
+                FileLogger.Write(
+                    $"sqlite notification delete matched 0 rows (title='{notification.Title}'); " +
+                    "transient item or triple mismatch — row may reappear after restart");
+            }
+
+            return true;
+        }
+        catch (Exception ex)
+        {
+            FileLogger.Write($"sqlite notification delete failed: {ex.Message}");
+            return false;
+        }
+    }
+
     /// <summary>Deletes every persisted notification (NOTIF-2). Returns true only when committed.</summary>
     public bool ClearNotifications()
     {
