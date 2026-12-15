@@ -353,6 +353,21 @@ public partial class MainWindow : Window
         }
     }
 
+    // Second-launch signal (App's named event): launching the exe again means
+    // "open the island" — show it if hidden, expand if collapsed, and never
+    // collapse an already-expanded island.
+    public void ShowFromSecondLaunch()
+    {
+        if (_state == IslandState.Hidden || _hiddenByFullscreen)
+        {
+            ToggleExpanded();
+        }
+        else if (_state != IslandState.Expanded)
+        {
+            SetState(IslandState.Expanded);
+        }
+    }
+
     public void ToggleExpanded()
     {
         if (_state == IslandState.Hidden || _hiddenByFullscreen)

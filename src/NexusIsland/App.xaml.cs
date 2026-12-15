@@ -16,6 +16,7 @@ namespace NexusIsland;
 public partial class App : Application
 {
     private Mutex? _singleInstance;
+    private EventWaitHandle? _showSignal;
     private System.Windows.Forms.NotifyIcon? _trayIcon;
     private MainWindow? _window;
 
@@ -34,10 +35,36 @@ public partial class App : Application
         _singleInstance = new Mutex(initiallyOwned: true, "NexusIsland.SingleInstance", out bool createdNew);
         if (!createdNew)
         {
-            // Second launch: just exit; the running island stays the daily driver.
+            // Second launch: signal the running island to show itself instead
+            // of exiting silently (a silent exit reads as "launched into the
+            // tray only" when the island happens to be hidden).
+            try
+            {
+                using var handle = EventWaitHandle.OpenExisting("NexusIsland.ShowSignal");
+                handle.Set();
+            }
+            catch (WaitHandleCannotBeOpenedException) { /* owner is starting up; nothing to signal yet */ }
+
             Shutdown();
             return;
         }
+
+        // Primary instance: listen for second launches on a named auto-reset
+        // event; each pulse asks the window to show/expand (never collapse).
+        _showSignal = new EventWaitHandle(false, EventResetMode.AutoReset, "NexusIsland.ShowSignal");
+        var signalThread = new Thread(() =>
+        {
+            try
+            {
+                while (_showSignal.WaitOne())
+                {
+                    _window?.Dispatcher.InvokeAsync(() => _window?.ShowFromSecondLaunch());
+                }
+            }
+            catch (ObjectDisposedException) { /* shutting down */ }
+        })
+        { IsBackground = true, Name = "ShowSignal" };
+        signalThread.Start();
 
         // UPD-1 crash-loop guard: if the previous first run of a new version died
         // before the window loaded, files were restored from backup — exit now so
@@ -68,6 +95,7 @@ public partial class App : Application
 
     protected override void OnExit(ExitEventArgs e)
     {
+        _showSignal?.Dispose();
         _trayIcon?.Dispose();
         _window?.ShutdownCleanly();
         try { _singleInstance?.ReleaseMutex(); }
