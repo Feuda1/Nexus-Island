@@ -60,6 +60,9 @@ public partial class MainWindow : Window
     // DEV-7 review: only the newest dev-panel refresh may repaint — a slow
     // expand-triggered load must not overwrite the folder pick's fresher one.
     private int _devRefreshGeneration;
+    // DEV-8: effective repo path from the last applied dev snapshot —
+    // what the "Открыть папку" button opens (null until first refresh).
+    private string? _lastDevRepoPath;
     // PLACEMENT-1: monitor the island currently sits on (-1 = unknown yet).
     // Reposition computes the effective index and records it here; the 1s
     // tick compares against it to decide whether a follow-move is needed.
@@ -1620,6 +1623,35 @@ public partial class MainWindow : Window
         _ = RefreshDevUiAsync();
     }
 
+    // DEV-8: open the EFFECTIVE repository folder (the one the panel is
+    // showing) in Explorer. Path comes from the last applied snapshot, so
+    // it can never diverge from the card; missing folder gets an honest
+    // status instead of a silent no-op.
+    private void DevOpenFolder_Click(object sender, RoutedEventArgs e)
+    {
+        if (_loadingSettings) return;
+        string? path = _lastDevRepoPath;
+        if (string.IsNullOrWhiteSpace(path) || !Directory.Exists(path))
+        {
+            DevCurrentTask.Text = "Репозиторий не найден — открывать нечего.";
+            return;
+        }
+
+        try
+        {
+            // Disposing the wrapper handle does not affect Explorer (review minor).
+            using var _ = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(path)
+            {
+                UseShellExecute = true,
+            });
+        }
+        catch (Exception ex)
+        {
+            FileLogger.Write($"dev open folder failed: {ex.Message}");
+            DevCurrentTask.Text = "Не удалось открыть папку (см. лог).";
+        }
+    }
+
     private async Task RefreshDevUiAsync()
     {
         int generation = ++_devRefreshGeneration;
@@ -1632,6 +1664,7 @@ public partial class MainWindow : Window
                 {
                     return; // superseded by a newer refresh (review)
                 }
+                _lastDevRepoPath = snapshot.RepoPath;
                 // DEV-7: the button tooltip always names the effective repo.
                 DevFolderButton.ToolTip = snapshot.RepoPath is null
                     ? "Репозиторий не найден — выберите папку кнопкой «Папка…»"

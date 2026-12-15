@@ -261,9 +261,14 @@
                                 <Grid Margin="0,0,0,8">
                                     <TextBlock Text="Разработка Nexus Island" Style="{StaticResource Text.Caption}"
                                                FontWeight="SemiBold" VerticalAlignment="Center" />
-                                    <Button x:Name="DevFolderButton" Content="Папка…" Click="DevFolder_Click"
-                                            Style="{StaticResource IconButton}" Width="64" Height="24" FontSize="11"
-                                            HorizontalAlignment="Right" ToolTip="Выбрать папку репозитория для панели разработки" />
+                                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                                        <Button x:Name="DevOpenFolderButton" Content="Открыть" Click="DevOpenFolder_Click"
+                                                Style="{StaticResource IconButton}" Width="64" Height="24" FontSize="11"
+                                                Margin="0,0,6,0" ToolTip="Открыть текущую папку репозитория в проводнике" />
+                                        <Button x:Name="DevFolderButton" Content="Папка…" Click="DevFolder_Click"
+                                                Style="{StaticResource IconButton}" Width="64" Height="24" FontSize="11"
+                                                ToolTip="Выбрать папку репозитория для панели разработки" />
+                                    </StackPanel>
                                 </Grid>
                                 <TextBlock x:Name="DevCurrentTask" Style="{StaticResource Text.Body}" TextWrapping="Wrap" Text="—" />
                                 <TextBlock x:Name="DevLastDone" Style="{StaticResource Text.Secondary}" Margin="0,4,0,0"
