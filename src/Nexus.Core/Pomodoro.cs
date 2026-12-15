@@ -178,3 +178,29 @@ public sealed class PomodoroTimer
         return value;
     }
 }
+
+/// <summary>
+/// Derives break durations for a custom work length (WRK-4): short break is
+/// work/5 rounded half away from zero, clamped to the timer's legal 1..240
+/// minute settings range; long break is work*3/5 on the same rounding and
+/// clamp. Work itself is clamped to 1..240 — unusable input (non-positive)
+/// falls back to the classic 25-minute work duration, never throws.
+/// </summary>
+public static class PomodoroDurations
+{
+    public const int MinWorkMinutes = 1;
+    public const int MaxWorkMinutes = 240;
+
+    public static (int Work, int ShortBreak, int LongBreak) DeriveBreaks(int workMinutes)
+    {
+        int work = workMinutes < MinWorkMinutes
+            ? (int)PomodoroTimer.DefaultWork.TotalMinutes
+            : Math.Min(workMinutes, MaxWorkMinutes);
+        int shortBreak = ClampBreak(Math.Round(work / 5.0, MidpointRounding.AwayFromZero));
+        int longBreak = ClampBreak(Math.Round(work * 3.0 / 5.0, MidpointRounding.AwayFromZero));
+        return (work, shortBreak, longBreak);
+    }
+
+    private static int ClampBreak(double minutes) =>
+        (int)Math.Clamp(Math.Round(minutes, MidpointRounding.AwayFromZero), MinWorkMinutes, MaxWorkMinutes);
+}

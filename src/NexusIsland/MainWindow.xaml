@@ -676,6 +676,12 @@
                                 <TextBlock x:Name="PomoTotal" Style="{StaticResource Text.Secondary}" Margin="0,0,0,10" Text="" />
                                 <TextBlock Text="Пресет длительностей" Style="{StaticResource Text.Caption}" Margin="0,0,0,4" />
                                 <WrapPanel x:Name="PomoPresetPanel" Margin="0,0,0,4" />
+                                <TextBlock x:Name="PomoCustomLabel" Style="{StaticResource Text.Secondary}" Margin="0,2,0,2"
+                                           Text="Своя длительность работы: 25 мин" />
+                                <Slider x:Name="PomoCustomSlider" Minimum="5" Maximum="90" Value="25" TickFrequency="5"
+                                        IsSnapToTickEnabled="True" Margin="0,0,0,8"
+                                        AutomationProperties.Name="Своя длительность работы"
+                                        ValueChanged="PomoCustomSlider_ValueChanged" />
                                 <StackPanel Orientation="Horizontal">
                                     <Button x:Name="PomoStartButton" Content="Старт" Click="PomoStartPause_Click"
                                             Style="{StaticResource IconButton}" Width="92" Height="30" />

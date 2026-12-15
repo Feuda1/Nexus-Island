@@ -919,6 +919,34 @@ public partial class MainWindow : Window
         RefreshPomoUi();
     }
 
+    // WRK-4: guards slider sync so programmatic Value sets (preset clicks,
+    // settings import) don't re-apply derived breaks over the chosen preset.
+    private bool _syncingPomoSlider;
+
+    // WRK-4: custom work length; breaks derive from it (Core PomodoroDurations).
+    // Like presets, applying recreates the timer paused at a fresh work phase.
+    private void PomoCustomSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (_loadingSettings || _syncingPomoSlider)
+        {
+            return;
+        }
+
+        int work = (int)Math.Round(e.NewValue);
+        var durations = PomodoroDurations.DeriveBreaks(work);
+        _settings.PomodoroWorkMinutes = durations.Work;
+        _settings.PomodoroShortBreakMinutes = durations.ShortBreak;
+        _settings.PomodoroLongBreakMinutes = durations.LongBreak;
+        SaveSettings();
+
+        _pomoTimer.Stop();
+        _pomodoro.PhaseCompleted -= NotifyPomoPhaseCompleted;
+        _pomodoro = CreatePomodoroFromSettings();
+        _pomodoro.PhaseCompleted += NotifyPomoPhaseCompleted;
+        RefreshPomoPresetChips();
+        RefreshPomoUi();
+    }
+
     private void RefreshPomoPresetChips()
     {
         PomoPresetPanel.Children.Clear();
@@ -951,6 +979,20 @@ public partial class MainWindow : Window
 
             chip.Click += PomoPreset_Click;
             PomoPresetPanel.Children.Add(chip);
+        }
+
+        // WRK-4: keep the custom slider/label in step with the persisted triple.
+        // Note: slider range is 5..90; an imported exotic value (<5 or >90) shows
+        // clamped on the thumb while the label stays truthful — next drag fixes it.
+        _syncingPomoSlider = true;
+        try
+        {
+            PomoCustomSlider.Value = _settings.PomodoroWorkMinutes;
+            PomoCustomLabel.Text = $"Своя длительность работы: {_settings.PomodoroWorkMinutes} мин";
+        }
+        finally
+        {
+            _syncingPomoSlider = false;
         }
     }
 
@@ -3570,6 +3612,16 @@ public partial class MainWindow : Window
         // DEV-7 review: the imported DevProjectPath takes effect at once —
         // the dev card must not keep showing the pre-import repository.
         _ = RefreshDevUiAsync();
+
+        // WRK-4 review: imported pomodoro durations must reach the timer and
+        // the Focus page controls (slider/label/chips) at once — otherwise the
+        // page keeps showing and running the pre-import triple until restart.
+        _pomoTimer.Stop();
+        _pomodoro.PhaseCompleted -= NotifyPomoPhaseCompleted;
+        _pomodoro = CreatePomodoroFromSettings();
+        _pomodoro.PhaseCompleted += NotifyPomoPhaseCompleted;
+        RefreshPomoPresetChips();
+        RefreshPomoUi();
         SettingsTransferStatus.Text = "Настройки импортированы и применены (изолированные модули — со следующего запуска).";
     }
 
