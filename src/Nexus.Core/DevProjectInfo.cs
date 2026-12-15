@@ -21,6 +21,44 @@ public sealed record DevBacklogItem(string Id, string Title, string Status);
 public sealed record DevCommit(string Hash, string Subject, string RelativeDate);
 
 /// <summary>
+/// One-line commit subject for the dev card (DEV-5): git subjects are
+/// unbounded free text and the card's TextWrapping would otherwise let a
+/// single long subject wrap across several lines. Subjects longer than
+/// <see cref="MaxLength"/> are clamped with a trailing ellipsis on a
+/// surrogate-pair boundary (never splitting a pair); a missing
+/// subject renders as an honest placeholder instead of a blank field.
+/// </summary>
+public static class CommitSubjectFormatter
+{
+    public const int MaxLength = 56;
+
+    public const string EmptySubject = "(без описания)";
+
+    public static string Format(string? subject)
+    {
+        if (string.IsNullOrWhiteSpace(subject))
+        {
+            return EmptySubject;
+        }
+
+        string trimmed = subject.Trim();
+        if (trimmed.Length <= MaxLength)
+        {
+            return trimmed;
+        }
+
+        int budget = MaxLength - 1; // reserve one char for the ellipsis
+        int cut = budget;
+        while (cut > 0 && char.IsLowSurrogate(trimmed[cut]))
+        {
+            cut--; // never split a surrogate pair at the boundary
+        }
+
+        return trimmed[..cut].TrimEnd() + "…";
+    }
+}
+
+/// <summary>
 /// Pure parsers over the project's own markdown/git output (DEV-1).
 /// The shell feeds file contents in; nothing here touches disk or processes,
 /// so everything is unit-testable with literal fixtures.

@@ -1392,7 +1392,7 @@ public partial class MainWindow : Window
                     + syncSuffix;
                 DevCommits.Text = snapshot.Commits.Count == 0
                     ? "Коммиты: —"
-                    : string.Join("\n", snapshot.Commits.Take(4).Select(c => $"{c.Hash} {c.Subject} ({c.RelativeDate})"));
+                    : string.Join("\n", snapshot.Commits.Take(4).Select(c => $"{c.Hash} {CommitSubjectFormatter.Format(c.Subject)} ({c.RelativeDate})"));
             });
         }
         catch (Exception ex)
