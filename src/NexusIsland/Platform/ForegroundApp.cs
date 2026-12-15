@@ -17,6 +17,10 @@ internal static class ForegroundApp
     [DllImport("user32.dll", SetLastError = true)]
     private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint processId);
 
+    /// <summary>PLACEMENT-1: raw foreground HWND for monitor probing (0 = none).
+    /// Handle only — titles remain unqueried per the privacy contract above.</summary>
+    public static IntPtr GetForegroundWindowHandle() => GetForegroundWindow();
+
     /// <summary>Process name of the foreground window, or null when unavailable
     /// (no foreground window, our own island, or the process already exited).</summary>
     public static string? GetCurrentProcessName(int ownProcessId)

@@ -123,6 +123,88 @@ internal static class MonitorPlacement
         return result;
     }
 
+    // PLACEMENT-1 probes. Both return an index into the SAME Screen.AllScreens
+    // enumeration GetMonitors uses (matched by device name), or null when the
+    // probe fails — the Core policy then falls back honestly, never guesses.
+    private const uint MonitorDefaultToNearest = 2; // MONITOR_DEFAULTTONEAREST
+
+    /// <summary>Index of the monitor hosting window <paramref name="hwnd"/>.
+    /// MONITOR_DEFAULTTONULL (review): an off-screen/disconnected window
+    /// yields null instead of a fabricated nearest monitor, so the cursor
+    /// signal gets its designed chance in the policy.</summary>
+    public static int? IndexForWindow(IntPtr hwnd)
+    {
+        if (hwnd == IntPtr.Zero) return null;
+        IntPtr monitor = MonitorFromWindow(hwnd, 0 /* MONITOR_DEFAULTTONULL */);
+        return IndexForMonitorHandle(monitor);
+    }
+
+    /// <summary>Index of the monitor under the cursor.</summary>
+    public static int? IndexForCursor()
+    {
+        if (!GetCursorPos(out POINT pt)) return null;
+        IntPtr monitor = MonitorFromPoint(pt, MonitorDefaultToNearest);
+        return IndexForMonitorHandle(monitor);
+    }
+
+    // NOTE (live-verified PLACEMENT-1): Screen.FromHandle returned EMPTY
+    // DeviceName on this 3-monitor machine while native GetMonitorInfo
+    // resolved \\.\DISPLAY2 correctly — so the probe uses the native API:
+    // match by device name first, then by exact monitor rect vs AllScreens.
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern bool GetMonitorInfoW(IntPtr hMonitor, ref MONITORINFOEX lpmi);
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct MONITORINFOEX
+    {
+        public int cbSize;
+        public RECT rcMonitor;
+        public RECT rcWork;
+        public uint dwFlags;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string szDevice;
+    }
+
+    private static int? IndexForMonitorHandle(IntPtr monitor)
+    {
+        if (monitor == IntPtr.Zero) return null;
+        try
+        {
+            var screens = System.Windows.Forms.Screen.AllScreens;
+            var info = new MONITORINFOEX { cbSize = Marshal.SizeOf<MONITORINFOEX>() };
+            if (GetMonitorInfoW(monitor, ref info))
+            {
+                if (!string.IsNullOrWhiteSpace(info.szDevice))
+                {
+                    for (int i = 0; i < screens.Length; i++)
+                    {
+                        if (string.Equals(screens[i].DeviceName, info.szDevice, StringComparison.OrdinalIgnoreCase))
+                        {
+                            return i;
+                        }
+                    }
+                }
+
+                // Rect fallback: probe monitor rect == a Screen's Bounds.
+                for (int i = 0; i < screens.Length; i++)
+                {
+                    var b = screens[i].Bounds;
+                    if (b.X == info.rcMonitor.Left && b.Y == info.rcMonitor.Top
+                        && b.Width == info.rcMonitor.Right - info.rcMonitor.Left
+                        && b.Height == info.rcMonitor.Bottom - info.rcMonitor.Top)
+                    {
+                        return i;
+                    }
+                }
+            }
+        }
+        catch
+        {
+            // Probe failures degrade to null (cursor/manual fallback upstream).
+        }
+
+        return null;
+    }
+
     private static void GetDpiForMonitorInfo(System.Windows.Forms.Screen screen, out double scaleX, out double scaleY)
     {
         scaleX = 1.0;
@@ -156,6 +238,19 @@ internal static class MonitorPlacement
 
     [DllImport("user32.dll")]
     private static extern IntPtr MonitorFromRect(ref RECT lprc, uint dwFlags);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr MonitorFromPoint(POINT pt, uint dwFlags);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr MonitorFromWindow(IntPtr hwnd, uint dwFlags);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct POINT { public int X, Y; }
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetCursorPos(out POINT lpPoint);
 
     [DllImport("shcore.dll")]
     private static extern int GetDpiForMonitor(IntPtr hmonitor, int dpiType, out uint dpiX, out uint dpiY);

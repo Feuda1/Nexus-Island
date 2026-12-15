@@ -60,6 +60,13 @@ public partial class MainWindow : Window
     // DEV-7 review: only the newest dev-panel refresh may repaint — a slow
     // expand-triggered load must not overwrite the folder pick's fresher one.
     private int _devRefreshGeneration;
+    // PLACEMENT-1: monitor the island currently sits on (-1 = unknown yet).
+    // Reposition computes the effective index and records it here; the 1s
+    // tick compares against it to decide whether a follow-move is needed.
+    // Review note: the tick's "-1 = learn without jumping" branch is
+    // failure-recovery only — OnLoaded's Reposition normally sets this
+    // first, so startup/toggle-on intentionally position immediately.
+    private int _effectiveMonitorIndex = -1;
     private readonly SecretStore _secretStore = new();
     private readonly UpdateService _updateService = new();
     private string? _stagedUpdateVersion;
@@ -290,7 +297,13 @@ public partial class MainWindow : Window
         }
 
         AnimateToSize(state, animate);
-        Reposition(animate: false, useCurrentSize: true);
+        // PLACEMENT-1 review: transitions INTO or OUT OF Expanded pin to the
+        // current monitor — entering must not teleport mid-expansion, and
+        // leaving must not teleport either: the next 1s tick's
+        // EvaluateFollowMonitor glides the (by then collapsed) pill instead.
+        bool expandedTransition = state == IslandState.Expanded
+            || _stateBeforeNotification == IslandState.Expanded;
+        Reposition(animate: false, useCurrentSize: true, suppressMonitorFollow: expandedTransition);
 
         if (state == IslandState.Expanded)
         {
@@ -371,13 +384,23 @@ public partial class MainWindow : Window
     }
 
     /// <summary>Anchors the island to the top-center of the configured monitor.</summary>
-    private void Reposition(bool animate, bool useCurrentSize = false)
+    /// <param name="preferredIndex">PLACEMENT-1 review: caller already probed
+    /// (evaluate path) — position exactly there instead of re-probing.</param>
+    /// <param name="suppressMonitorFollow">PLACEMENT-1 review: pin to the
+    /// current monitor without probing (entering Expanded must not move the
+    /// panel mid-animation; the next tick/collapse handles the change).</param>
+    private void Reposition(bool animate, bool useCurrentSize = false, int? preferredIndex = null, bool suppressMonitorFollow = false)
     {
         try
         {
             var monitors = MonitorPlacement.GetMonitors(this);
             if (monitors.Count == 0) return;
-            int index = Math.Clamp(_settings.MonitorIndex, 0, monitors.Count - 1);
+            int index = suppressMonitorFollow && _effectiveMonitorIndex >= 0
+                ? Math.Clamp(_effectiveMonitorIndex, 0, monitors.Count - 1)
+                : preferredIndex is { } preferred
+                    ? Math.Clamp(preferred, 0, monitors.Count - 1)
+                    : EffectiveMonitorIndex(monitors.Count);
+            _effectiveMonitorIndex = index;
             var work = monitors[index].DipWorkArea;
 
             double w = useCurrentSize ? Width : Sizes[_state].Width * _settings.Scale;
@@ -401,6 +424,90 @@ public partial class MainWindow : Window
         catch (Exception ex)
         {
             FileLogger.Write($"reposition failed: {ex.Message}");
+        }
+    }
+
+    /// <summary>PLACEMENT-1: effective monitor = Core policy over the live
+    /// probes (foreground window, cursor) and the manual setting. Probes run
+    /// only when follow is on; the island's own foreground window is ignored
+    /// (its monitor would pin the island wherever it already sits).</summary>
+    private int EffectiveMonitorIndex(int monitorCount)
+    {
+        int? foreground = null;
+        int? cursor = null;
+        if (_settings.FollowActiveMonitor && monitorCount > 1)
+        {
+            IntPtr fgHwnd = ForegroundApp.GetForegroundWindowHandle();
+            if (fgHwnd != IntPtr.Zero)
+            {
+                try
+                {
+                    var helper = new System.Windows.Interop.WindowInteropHelper(this);
+                    if (fgHwnd != helper.Handle)
+                    {
+                        foreground = MonitorPlacement.IndexForWindow(fgHwnd);
+                    }
+                }
+                catch
+                {
+                    // Probe is advisory — fall through to cursor/manual.
+                }
+            }
+
+            cursor = MonitorPlacement.IndexForCursor();
+        }
+
+        return ActiveMonitorPolicy.Pick(
+            monitorCount, _settings.MonitorIndex, foreground, cursor, _settings.FollowActiveMonitor);
+    }
+
+    /// <summary>PLACEMENT-1 review: index for DISPLAYING where the island
+    /// sits — the last recorded physical monitor when known (honest while
+    /// Expanded/Hidden, where the probe result is only a future target),
+    /// else a fresh probe.</summary>
+    private int DisplayMonitorIndex(int monitorCount)
+    {
+        if (_effectiveMonitorIndex >= 0)
+        {
+            return Math.Clamp(_effectiveMonitorIndex, 0, Math.Max(0, monitorCount - 1));
+        }
+
+        return EffectiveMonitorIndex(Math.Max(1, monitorCount));
+    }
+
+    /// <summary>PLACEMENT-1: on the 1s tick, glide to the active monitor when
+    /// follow is on and the effective monitor changed. Never while Expanded
+    /// (the panel must not slide from under the reader) or Hidden.</summary>
+    private void EvaluateFollowMonitor()
+    {
+        if (!_settings.FollowActiveMonitor
+            || _state is IslandState.Hidden or IslandState.Expanded)
+        {
+            return;
+        }
+
+        try
+        {
+            var monitors = MonitorPlacement.GetMonitors(this);
+            if (monitors.Count <= 1) return;
+            int effective = EffectiveMonitorIndex(monitors.Count);
+            if (_effectiveMonitorIndex < 0)
+            {
+                _effectiveMonitorIndex = effective; // failure-recovery learn (see field note)
+                return;
+            }
+
+            if (effective != _effectiveMonitorIndex)
+            {
+                FileLogger.Write($"follow-monitor: { _effectiveMonitorIndex} -> {effective} (state={_state})");
+                // preferredIndex: position exactly where we evaluated (no
+                // second probe that could disagree in the same tick — review).
+                Reposition(animate: true, useCurrentSize: true, preferredIndex: effective);
+            }
+        }
+        catch (Exception ex)
+        {
+            FileLogger.Write($"follow-monitor evaluate failed: {ex.Message}");
         }
     }
 
@@ -853,6 +960,7 @@ public partial class MainWindow : Window
     private void OnClockTick(object? sender, EventArgs e)
     {
         EvaluateDndSchedule();
+        EvaluateFollowMonitor();
         UpdateClock();
         if (_state == IslandState.Hidden) return;
 
@@ -2893,6 +3001,7 @@ public partial class MainWindow : Window
             DndDuringFullscreenCheckBox.IsChecked = _settings.DndDuringFullscreen;
             AutoCheckUpdatesCheckBox.IsChecked = _settings.AutoCheckUpdates;
             AutoRestartCheckBox.IsChecked = _settings.AutoRestartIsolatedModules;
+            FollowMonitorCheckBox.IsChecked = _settings.FollowActiveMonitor;
             _isolatedHost.AutoRestartEnabled = _settings.AutoRestartIsolatedModules;
             CpuThresholdSlider.Value = _settings.CpuWarningThreshold;
             CpuThresholdLabel.Text = _settings.CpuWarningThreshold <= 0 ? "выкл" : $"{_settings.CpuWarningThreshold:0}%";
@@ -2921,8 +3030,11 @@ public partial class MainWindow : Window
         try
         {
             var monitors = MonitorPlacement.GetMonitors(this);
+            // PLACEMENT-1 review: footer must agree with the picker — show the
+            // same sitting-monitor index (+ "(авто)" when following).
             string monitorText = monitors.Count > 0
-                ? $"Монитор: {Math.Clamp(_settings.MonitorIndex, 0, monitors.Count - 1) + 1} из {monitors.Count}"
+                ? $"Монитор: {DisplayMonitorIndex(monitors.Count) + 1} из {monitors.Count}" +
+                  (_settings.FollowActiveMonitor ? " (авто)" : string.Empty)
                 : "Монитор: основной";
             string hotkeyText = _failedHotkeys.Count == 0
                 ? "Хоткеи: OK"
@@ -3363,11 +3475,15 @@ public partial class MainWindow : Window
         {
             var monitors = MonitorPlacement.GetMonitors(this);
             int count = Math.Max(1, monitors.Count);
-            int index = Math.Clamp(_settings.MonitorIndex, 0, count - 1);
+            // PLACEMENT-1 review: label shows where the island SITS (recorded
+            // physical), not the probe target it will reach after collapse.
+            int index = DisplayMonitorIndex(count);
             MonitorLabel.Text = $"{index + 1} / {count}";
             bool single = count <= 1;
-            MonitorPrevButton.IsEnabled = !single;
-            MonitorNextButton.IsEnabled = !single;
+            // Stepping while following would fight the active monitor — the
+            // steppers are disabled then; unticking follow re-enables them.
+            MonitorPrevButton.IsEnabled = !single && !_settings.FollowActiveMonitor;
+            MonitorNextButton.IsEnabled = !single && !_settings.FollowActiveMonitor;
         }
         catch
         {
@@ -3381,6 +3497,9 @@ public partial class MainWindow : Window
 
     private void StepMonitor(int delta)
     {
+        // PLACEMENT-1: manual stepping is disabled while following (see
+        // RefreshMonitorUi) — belt-and-braces for keyboard/programmatic hits.
+        if (_settings.FollowActiveMonitor) return;
         try
         {
             var monitors = MonitorPlacement.GetMonitors(this);
@@ -3398,6 +3517,29 @@ public partial class MainWindow : Window
         catch (Exception ex)
         {
             FileLogger.Write($"monitor step failed: {ex.Message}");
+        }
+    }
+
+    // PLACEMENT-1: follow the active monitor. Off = island pinned to the
+    // manual monitor. While Expanded the follow-move waits until collapse
+    // (the panel must not slide from under the reader).
+    private void FollowMonitorCheckBox_Click(object sender, RoutedEventArgs e)
+    {
+        if (_loadingSettings) return;
+        _settings.FollowActiveMonitor = FollowMonitorCheckBox.IsChecked == true;
+        SaveSettings();
+        RefreshMonitorUi();
+        if (_settings.FollowActiveMonitor)
+        {
+            EvaluateFollowMonitor();
+        }
+        else if (_state != IslandState.Expanded)
+        {
+            // Review: the checkbox normally lives on the open panel — never
+            // glide it from under the reader. While Expanded, the return to
+            // the manual monitor happens via SetState's instant anchor on
+            // collapse (follow is off, so the anchor is the manual index).
+            Reposition(animate: true, useCurrentSize: true);
         }
     }
 

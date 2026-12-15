@@ -22,6 +22,11 @@ public sealed class IslandSettings
     /// <summary>Index into the enumerated monitors; 0 = primary.</summary>
     public int MonitorIndex { get; set; }
 
+    /// <summary>PLACEMENT-1: opt-in — the island follows the monitor of the
+    /// active (foreground) window, falling back to the cursor's monitor,
+    /// then to <see cref="MonitorIndex"/>. Off = fixed manual monitor.</summary>
+    public bool FollowActiveMonitor { get; set; }
+
     public bool DoNotDisturb { get; set; }
     public bool FocusMode { get; set; }
     public bool AutoStart { get; set; }
@@ -127,6 +132,7 @@ public sealed class IslandSettings
             Scale = Math.Clamp(Scale, 0.85, 1.30),
             TopOffset = Math.Clamp(TopOffset, 0, 120),
             MonitorIndex = Math.Max(0, MonitorIndex),
+            FollowActiveMonitor = FollowActiveMonitor,
             DoNotDisturb = DoNotDisturb,
             FocusMode = FocusMode,
             AutoStart = AutoStart,

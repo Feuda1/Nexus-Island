@@ -541,6 +541,11 @@
                                     </StackPanel>
                                 </Grid>
 
+                                <CheckBox x:Name="FollowMonitorCheckBox" Content="Следовать за активным монитором"
+                                          Margin="0,0,0,8" Foreground="{DynamicResource TextPrimaryBrush}"
+                                          Click="FollowMonitorCheckBox_Click"
+                                          ToolTip="Остров переезжает на монитор активного окна (иначе — курсора)" />
+
                                 <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
                                     <CheckBox x:Name="DndCheckBox" Content="Не беспокоить" Foreground="{DynamicResource TextPrimaryBrush}"
                                               Click="DndCheckBox_Click" VerticalAlignment="Center" />
